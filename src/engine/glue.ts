@@ -24,6 +24,7 @@ import {
   isEditorHelperNode,
   isGutterCell,
   isHiddenBlockElement,
+  isImageComponent,
   isRowElement,
   isStructuralSlotWrapper,
   resolveUnit
@@ -386,7 +387,12 @@ export function resolveCompatibleDropTarget(
   const effectiveForDrag = preserveSourceUnit ? draggedUnit : resolveEffectiveMoveUnit(draggedUnit);
   if (isColumnElement(effectiveForDrag)) {
     const hoveredCol = findEnclosingColumn(rawTarget);
-    if (hoveredCol && hoveredCol !== effectiveForDrag && hoveredCol.parentElement === effectiveForDrag.parentElement) {
+    if (
+      hoveredCol &&
+      hoveredCol !== effectiveForDrag &&
+      (hoveredCol.parentElement === effectiveForDrag.parentElement ||
+        hoveredCol.closest('table.row, section') === effectiveForDrag.closest('table.row, section'))
+    ) {
       return hoveredCol;
     }
   }
@@ -468,13 +474,23 @@ export function moveUnitToTarget(
 
   // If sourceUnit is the sole block (or inner leaf `<a>`) inside a Column of a multi-column row and targetUnit is in a sibling Column
   // of the SAME row (or targetUnit is that sibling Column), escalate both to Column so they swap/reorder cleanly as Columns!
-  if (!preserveSourceUnit && !isRowElement(sourceUnit) && !isColumnElement(sourceUnit)) {
+  if (!isRowElement(sourceUnit) && !isColumnElement(sourceUnit)) {
     const effectiveSource = resolveEffectiveMoveUnit(sourceUnit);
     if (isColumnElement(effectiveSource)) {
       const targetCol = isColumnElement(targetUnit) ? targetUnit : findEnclosingColumn(targetUnit);
-      if (targetCol && targetCol !== effectiveSource && targetCol.parentElement === effectiveSource.parentElement) {
-        sourceUnit = effectiveSource;
-        targetUnit = targetCol;
+      if (
+        targetCol &&
+        targetCol !== effectiveSource &&
+        (targetCol.parentElement === effectiveSource.parentElement ||
+          targetCol.closest('table.row, section') === effectiveSource.closest('table.row, section'))
+      ) {
+        const isImage =
+          isImageComponent(sourceUnit) ||
+          Boolean(sourceUnit.querySelector('img') && !sourceUnit.querySelector('p, h1, h2, h3, h4, h5, h6'));
+        if (!preserveSourceUnit || isColumnElement(targetUnit) || (isImage && position === 'after')) {
+          sourceUnit = effectiveSource;
+          targetUnit = targetCol;
+        }
       }
     }
   }

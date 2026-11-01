@@ -372,7 +372,8 @@ describe('Pro-Level HTML Email Layout & Customization Engine', () => {
     expect(logoLink.getAttribute('contenteditable')).toBeNull();
     expect(logoImg.getAttribute('contenteditable')).toBeNull();
 
-    // Click image -> Inspector shows Image controls (NOT Button controls)
+    // First click selects column; second click selects image and shows Image controls (NOT Button controls)
+    logoImg.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     logoImg.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     const widthInp = container.querySelector('#inp-img-width') as HTMLInputElement;
     const alignSel = container.querySelector('#inp-img-align') as HTMLSelectElement;
@@ -442,7 +443,8 @@ describe('Pro-Level HTML Email Layout & Customization Engine', () => {
     expect(blockWrapper.querySelector('.inner-only')?.getAttribute('contenteditable')).toBe('true');
 
     host.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-    expect(host.classList.contains('arch-editing-text')).toBe(true);
+    expect(host.classList.contains('arch-selected-element')).toBe(true);
+    expect(host.classList.contains('arch-editing-text')).toBe(false);
 
     nestedBlock.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(host.classList.contains('arch-editing-text')).toBe(true);
@@ -869,6 +871,9 @@ describe('Pro-Level HTML Email Layout & Customization Engine', () => {
     expect(colsAfterSwapBack[1]).toBe(col2);
 
     btnLabel.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(btnLabel);
+    expect(ifrDoc.querySelector('.arch-editing-text')).toBeNull();
+    btnLabel.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     const editingEl = ifrDoc.querySelector('.arch-editing-text') as HTMLElement;
     expect(editingEl).toBe(btnLabel);
     expect(editingEl.getAttribute('contenteditable')).toBe('true');
@@ -1031,7 +1036,7 @@ describe('Pro-Level HTML Email Layout & Customization Engine', () => {
       }) as DOMRect;
 
     p.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-    expect(canvas.isEditingText).toBe(true);
+    expect(canvas.isEditingText).toBe(false);
     expect(ifrDoc.querySelector('.arch-selected-element')).toBe(p);
 
     const bottomActions = container.querySelector('.arch-rge-bottom-actions') as HTMLElement;
@@ -1194,10 +1199,13 @@ describe('Pro-Level HTML Email Layout & Customization Engine', () => {
     const img = ifrDoc.querySelector('img') as HTMLImageElement;
     const sizeWrapper = ifrDoc.querySelector('.fullWidth') as HTMLElement;
 
-    // A linked image click prevents navigation and selects the image directly.
+    // A linked image click prevents navigation, selects column on first click and image on second click
     const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
     img.dispatchEvent(clickEv);
     expect(clickEv.defaultPrevented).toBe(true);
+    const col = ifrDoc.querySelector('td.column') as HTMLElement;
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(col);
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
     expect(ifrDoc.querySelector('.arch-selected-element')).toBe(img);
     expect(container.querySelector('.arch-resize-handle--se')).toBeTruthy();
     expect(container.querySelector('#inp-img-width')).toBeTruthy();
@@ -1273,15 +1281,18 @@ describe('Pro-Level HTML Email Layout & Customization Engine', () => {
     const otherText = ifrDoc.querySelector('.para-other') as HTMLElement;
     expect(p).toBeTruthy();
 
+    // 1st click: selects text card, shows bottom actions & move handle, hides top text toolbar
     p.dispatchEvent(new MouseEvent('click', {
       bubbles: true,
       detail: 1,
       clientX: 24,
       clientY: 18
     }));
-    expect(canvas.isEditingText).toBe(true);
-    expect(p.classList.contains('arch-editing-text')).toBe(true);
+    expect(canvas.isEditingText).toBe(false);
+    expect(p.classList.contains('arch-editing-text')).toBe(false);
     expect(ifrDoc.querySelector('.arch-selected-element')).toBe(p);
+    expect(overlay.querySelector('.arch-rge-text-toolbar')).toBeNull();
+    expect(overlay.querySelector('.arch-rge-bottom-actions')).toBeTruthy();
     expect(overlay.querySelector('.arch-selection-overlay')).toBeTruthy();
     expect((overlay.querySelector('.arch-selection-overlay') as HTMLElement)
       .classList.contains('arch-selection-overlay--move-target')).toBe(true);
@@ -1308,6 +1319,23 @@ describe('Pro-Level HTML Email Layout & Customization Engine', () => {
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     expect(canvas.draggedUnit).toBeNull();
 
+    // 2nd click on selected text: enters edit mode, shows top text toolbar, hides bottom actions & move handle
+    p.dispatchEvent(new MouseEvent('click', {
+      bubbles: true,
+      detail: 1,
+      clientX: 24,
+      clientY: 18
+    }));
+    expect(canvas.isEditingText).toBe(true);
+    expect(p.classList.contains('arch-editing-text')).toBe(true);
+    expect(overlay.querySelector('.arch-rge-text-toolbar')).toBeTruthy();
+    expect(overlay.querySelector('.arch-rge-bottom-actions')).toBeNull();
+    expect(overlay.querySelector('.arch-canvas-move-handle')).toBeNull();
+
+    // Clicking another text element selects it first, and a second click edits it
+    otherText.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.isEditingText).toBe(false);
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(otherText);
     otherText.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(canvas.isEditingText).toBe(true);
     expect(ifrDoc.querySelector('.arch-editing-text')).toBe(otherText);
@@ -1782,6 +1810,10 @@ describe('Figma vertical displacement', () => {
     };
 
     a1.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 50, clientY: 20 }));
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(a1);
+    expect(ifrDoc.querySelector('.arch-editing-text')).toBeNull();
+
+    a1.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 50, clientY: 20 }));
     expect(ifrDoc.querySelector('.arch-editing-text')).toBe(a1);
     expect(a1.classList.contains('arch-editing-text')).toBe(true);
 
@@ -1918,7 +1950,8 @@ describe('Figma vertical displacement', () => {
     const imgX = iconX.querySelector('img') as HTMLElement;
     const canvas = (editor as any).canvas;
 
-    // A single click selects the image directly.
+    // First click selects parent column; second click selects the image directly
+    imgX.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     imgX.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(ifrDoc.querySelector('.arch-selected-element')).toBe(imgX);
 
@@ -2390,16 +2423,23 @@ describe('Figma vertical displacement', () => {
     expect(textBlock.classList.contains('arch-hover-element')).toBe(true);
     expect(p.classList.contains('arch-hover-element')).toBe(false);
 
-    // One click edits the paragraph directly.
+    // First click selects the paragraph; second click (or double-click) enters edit mode.
     p.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-    expect(canvas.isEditingText).toBe(true);
+    expect(canvas.isEditingText).toBe(false);
     expect(ifrDoc.querySelector('.arch-selected-element')).toBe(p);
-    expect(ifrDoc.querySelector('.arch-editing-text')).toBe(p);
+    expect(ifrDoc.querySelector('.arch-editing-text')).toBeNull();
+    expect(overlay.querySelector('.arch-rge-text-toolbar')).toBeNull();
+    expect(overlay.querySelector('.arch-rge-bottom-actions')).toBeTruthy();
+    expect(overlay.querySelector('.arch-canvas-move-handle')).toBeTruthy();
     expect(overlay.querySelector('.arch-resize-handle')).toBeNull();
     expect(overlay.querySelector('.arch-selection-overlay')).toBeTruthy();
 
-    p.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    p.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(canvas.isEditingText).toBe(true);
+    expect(ifrDoc.querySelector('.arch-editing-text')).toBe(p);
+    expect(overlay.querySelector('.arch-rge-text-toolbar')).toBeTruthy();
+    expect(overlay.querySelector('.arch-rge-bottom-actions')).toBeNull();
+    expect(overlay.querySelector('.arch-canvas-move-handle')).toBeNull();
     expect(overlay.querySelector('.arch-selection-overlay')).toBeTruthy();
     expect((overlay.querySelector('.arch-selection-overlay') as HTMLElement)
       .classList.contains('arch-selection-overlay--move-target')).toBe(true);
@@ -2463,6 +2503,154 @@ describe('Figma vertical displacement', () => {
     canvas.finishPointerDrag();
     expect(overlay.style.cursor).toBe('');
     expect(canvasContainer.classList.contains('arch-is-dragging')).toBe(false);
+
+    editor.destroy();
+    container.remove();
+  });
+
+  it('swaps two columns live and on drop when right side has image and left side has a group of content', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    const html = `
+      <table class="row" width="100%">
+        <tr>
+          <td class="column col-left first" width="50%">
+            <table class="heading_block" width="100%">
+              <tr><td><h1>Heading</h1></td></tr>
+            </table>
+            <table class="paragraph_block" width="100%">
+              <tr><td><p class="para-text">Paragraph</p></td></tr>
+            </table>
+          </td>
+          <td class="column col-right last" width="50%">
+            <table class="image_block" width="100%">
+              <tr><td><img class="right-img" src="https://example.com/photo.png" width="200" /></td></tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    `;
+
+    const editor = new ArchEmailEditor(container);
+    editor.importHTML(html);
+
+    const canvas = (editor as any).canvas;
+    const ifrDoc = canvas.iframe.contentDocument as Document;
+    const colLeft = ifrDoc.querySelector('.col-left') as HTMLElement;
+    const colRight = ifrDoc.querySelector('.col-right') as HTMLElement;
+    const img = ifrDoc.querySelector('.right-img') as HTMLElement;
+    const para = ifrDoc.querySelector('.para-text') as HTMLElement;
+
+    // 1. Select the image and start dragging it over to the left column's paragraph
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 400, clientY: 50, button: 0 }));
+    canvas.handlePointerDragMove(300, 50);
+
+    // 2. Dragging over paragraph in left column should resolve drop target to col-left (column swap)
+    canvas.updateDropTargetForElement(para, 100, 50);
+    expect(canvas.hoveredDropTarget).toBe(colLeft);
+    expect(para.classList.contains('arch-drop-line-bottom')).toBe(false);
+
+    // 3. Completing drag swaps the columns cleanly instead of dumping image into left column
+    canvas.finishPointerDrag();
+    const colsAfter = Array.from(ifrDoc.querySelectorAll('tr > td.column'));
+    expect(colsAfter[0]).toBe(colRight);
+    expect(colsAfter[1]).toBe(colLeft);
+    expect(colRight.classList.contains('first')).toBe(true);
+    expect(colLeft.classList.contains('last')).toBe(true);
+
+    editor.destroy();
+    container.remove();
+  });
+
+  it('automatically swaps columns when moving image into single-text column and dropping position is after text', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    const html = `
+      <table class="row" width="100%">
+        <tr>
+          <td class="column col-left first" width="50%">
+            <table class="paragraph_block" width="100%">
+              <tr><td><p class="para-single">Only single text block</p></td></tr>
+            </table>
+          </td>
+          <td class="column col-right last" width="50%">
+            <table class="image_block" width="100%">
+              <tr><td><img class="img-single" src="https://example.com/single.png" width="200" /></td></tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    `;
+
+    const editor = new ArchEmailEditor(container);
+    editor.importHTML(html);
+
+    const canvas = (editor as any).canvas;
+    const ifrDoc = canvas.iframe.contentDocument as Document;
+    const colLeft = ifrDoc.querySelector('.col-left') as HTMLElement;
+    const colRight = ifrDoc.querySelector('.col-right') as HTMLElement;
+    const img = ifrDoc.querySelector('.img-single') as HTMLElement;
+    const paraBlock = ifrDoc.querySelector('.paragraph_block') as HTMLElement;
+
+    // 1. Click image and start dragging it towards left column
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 450, clientY: 80, button: 0 }));
+    canvas.handlePointerDragMove(350, 80);
+
+    // 2. Dragging over paragraph where position is 'after' (e.g. y = 100 on paragraph)
+    // Must automatically swap columns instead of showing a bottom line on text!
+    canvas.updateDropTargetForElement(paraBlock, 100, 100);
+    expect(canvas.hoveredDropTarget).toBe(colLeft);
+    expect(paraBlock.classList.contains('arch-drop-line-bottom')).toBe(false);
+
+    // 3. Completing drag swaps the columns
+    canvas.finishPointerDrag();
+    const colsAfter = Array.from(ifrDoc.querySelectorAll('tr > td.column'));
+    expect(colsAfter[0]).toBe(colRight);
+    expect(colsAfter[1]).toBe(colLeft);
+    expect(colRight.classList.contains('first')).toBe(true);
+    expect(colLeft.classList.contains('last')).toBe(true);
+
+    editor.destroy();
+    container.remove();
+  });
+  it('selects enclosing column on first click and image on second click', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const editor = new ArchEmailEditor(container);
+    editor.importHTML(`<table class="row"><tbody><tr>
+      <td class="column col-left"><table class="paragraph_block"><tbody><tr><td><p>Text</p></td></tr></tbody></table></td>
+      <td class="column col-right"><table class="image_block"><tbody><tr><td><img src="https://example.com/pic.png" width="200" /></td></tr></tbody></table></td>
+    </tr></tbody></table>`);
+
+    const doc = (container.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement).contentDocument!;
+    const canvas = (editor as any).canvas;
+    const rightCol = doc.querySelector('.col-right') as HTMLElement;
+    const img = doc.querySelector('img') as HTMLImageElement;
+
+    // 1. First click on image selects the image column
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.activeMoveableUnit).toBe(rightCol);
+    expect(doc.querySelector('.arch-selected-element')).toBe(rightCol);
+
+    // 2. Second click on image selects the image itself
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.activeMoveableUnit).toBe(img);
+    expect(doc.querySelector('.arch-selected-element')).toBe(img);
+
+    // 3. Third click on image stays on the image
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.activeMoveableUnit).toBe(img);
+    expect(doc.querySelector('.arch-selected-element')).toBe(img);
+
+    // 4. Double click on image directly selects the image
+    canvas.clearSelection();
+    img.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    expect(canvas.activeMoveableUnit).toBe(img);
+    expect(doc.querySelector('.arch-selected-element')).toBe(img);
 
     editor.destroy();
     container.remove();

@@ -743,8 +743,6 @@ const editor = ArchEmailEditor.create('#editor', {
 });
 ```
 
-Users can also switch sides at runtime from the two sidebar buttons in the top toolbar (next to the Desktop / Tablet / Mobile switcher).
-
 ### Runtime API
 
 ```javascript

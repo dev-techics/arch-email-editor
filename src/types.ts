@@ -310,6 +310,8 @@ export interface EditorOptions {
   ai?: AiOptions;
   /** Whether browser spellchecking is enabled in editable text elements (default: false) */
   spellcheck?: boolean;
+  /** Initial custom dictionary words to accept without flagging */
+  spellcheckWords?: string[];
   /** Shortcut to show/hide "Import HTML" button (default: true) */
   showImportHtml?: boolean;
   /** Shortcut to show/hide "Export HTML" button (default: true) */

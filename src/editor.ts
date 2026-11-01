@@ -40,6 +40,7 @@ import { RightPanel } from './components/RightPanel';
 import { ImportModal } from './components/ImportModal';
 import { ExportModal } from './components/ExportModal';
 import { HistoryManager } from './engine/history';
+import { addCustomSpellingWords, addWordToWorkspace, getWorkspaceWords, ignoreSpellingWord, getSpellingSuggestions, isSpelledCorrectly } from './engine/spellcheck';
 import type { EditorToolCallbacks } from './ai/editorTools';
 
 export class ArchEmailEditor {
@@ -155,6 +156,39 @@ export class ArchEmailEditor {
     return this.canvas?.isSpellcheckEnabled() ?? Boolean(this.options.spellcheck);
   }
 
+  public addSpellingWords(words: string[]): void {
+    addCustomSpellingWords(words);
+    if (this.isSpellcheckEnabled()) {
+      this.canvas?.runSpellcheck();
+    }
+  }
+
+  public getSpellingSuggestions(word: string): string[] {
+    return getSpellingSuggestions(word);
+  }
+
+  public isSpelledCorrectly(word: string): boolean {
+    return isSpelledCorrectly(word);
+  }
+
+  public addWordToWorkspace(word: string): void {
+    addWordToWorkspace(word);
+    if (this.isSpellcheckEnabled()) {
+      this.canvas?.runSpellcheck();
+    }
+  }
+
+  public getWorkspaceWords(): string[] {
+    return getWorkspaceWords();
+  }
+
+  public ignoreWord(word: string): void {
+    ignoreSpellingWord(word);
+    if (this.isSpellcheckEnabled()) {
+      this.canvas?.runSpellcheck();
+    }
+  }
+
 
   public setTheme(theme: 'light' | 'dark'): void {
     this.options.theme = theme;
@@ -242,6 +276,12 @@ export class ArchEmailEditor {
     if (this.canvas) {
       const clean = this.canvas.getCleanHTML();
       if (clean) return clean;
+      if (!this.document.rawHtml && (!this.document.blocks || this.document.blocks.length === 0)) {
+        return '';
+      }
+    }
+    if (!this.document.rawHtml && (!this.document.blocks || this.document.blocks.length === 0)) {
+      return '';
     }
     return this.document.rawHtml || compileToEmailHtml(this.document);
   }
@@ -528,8 +568,24 @@ export class ArchEmailEditor {
   /**
    * Inserts a multi-column row layout into the email.
    */
+  /**
+   * Clears all blocks, template markup, and canvas content.
+   * Completely resets the email editor to an empty state.
+   */
+  public clear(): void {
+    this.document.blocks = [];
+    this.document.rawHtml = '';
+    this.selectedBlockId = null;
+    this.selectedElement = null;
+    this.canvas?.clearSelection();
+    this.updateViews(true);
+    this.recordHistory();
+    this.emit('change', this.getJSON());
+  }
+
   public addRowLayout(layout: RowLayoutType): void {
     this.canvas?.insertRowLayout(layout);
+    this.document.rawHtml = this.getHTML();
     this.recordHistory();
     this.emit('change', this.getJSON());
   }
@@ -636,13 +692,7 @@ export class ArchEmailEditor {
           this.emit('templateNameChange', name);
         },
         onClear: () => {
-          this.document.blocks = [];
-          this.document.rawHtml = '';
-          this.selectedBlockId = null;
-          this.selectedElement = null;
-          this.updateViews(true);
-          this.recordHistory();
-          this.emit('change', this.getJSON());
+          this.clear();
         }
       },
       {
@@ -659,6 +709,10 @@ export class ArchEmailEditor {
         editorInstance: this
       }
     );
+
+    if (this.options.spellcheckWords?.length) {
+      addCustomSpellingWords(this.options.spellcheckWords);
+    }
 
     // 3. Initialize Canvas (takes full width on left)
     this.canvas = new Canvas({

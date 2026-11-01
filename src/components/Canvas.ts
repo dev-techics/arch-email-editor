@@ -30,6 +30,7 @@ import {
   describeUnitForLayer,
   detectAxis,
   findEditableTextHost,
+  findEnclosingColumn,
   findSingleCellDropSlot,
   getColumnSlotContainer,
   getContainerChain,
@@ -37,6 +38,7 @@ import {
   getUnitAncestry,
   isColumnElement,
   isButtonComponent,
+  isImageComponent,
   isEditableTextHost,
   isOuterWrapperTable,
   isRowElement,
@@ -66,7 +68,7 @@ import {
 } from '../engine/adapters';
 import { validateEmailStructure } from '../engine/history';
 import { CanvasCodeEditor } from './CanvasCodeEditor';
-import { highlightSpellingErrors, clearSpellingHighlights } from '../engine/spellcheck';
+import { highlightSpellingErrors, clearSpellingHighlights, findSpellingErrorAt, addWordToWorkspace, ignoreSpellingWord } from '../engine/spellcheck';
 
 export interface CanvasEvents {
   onSelectBlock: (id: string | null) => void;
@@ -109,6 +111,7 @@ export class Canvas {
   private iframe: HTMLIFrameElement;
   private overlayLayer: HTMLElement;
   private floatingToolbar: HTMLElement | null = null;
+  private spellcheckPopover: HTMLElement | null = null;
   private codeEditor: CanvasCodeEditor | null = null;
   private codeEditorHost: HTMLElement | null = null;
   private bottomActions: HTMLElement | null = null;
@@ -264,6 +267,14 @@ private zoomLevel: number = 1;
         </svg>
       </button>
       <span class="arch-floating-history-divider"></span>
+      <button class="arch-floating-history-btn arch-btn--spellcheck${this.spellcheck ? ' is-active' : ''}" type="button" title="${this.spellcheck ? 'Disable spellcheck' : 'Enable spellcheck'}" aria-label="${this.spellcheck ? 'Disable spellcheck' : 'Enable spellcheck'}" aria-pressed="${this.spellcheck}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6 16 6-12 6 12"/>
+          <path d="M8 12h8"/>
+          <path d="M4 21c1.1 0 1.1-1 2.3-1s1.1 1 2.3 1c1.1 0 1.1-1 2.3-1 1.1 0 1.1 1 2.3 1 1.1 0 1.1-1 2.3-1 1.1 0 1.1 1 2.3 1 1.1 0 1.1-1 2.3-1"/>
+        </svg>
+      </button>
+      <span class="arch-floating-history-divider"></span>
       <button class="arch-floating-history-btn arch-btn--ai" type="button" title="AI Assistant" aria-label="AI Assistant">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>
@@ -311,6 +322,11 @@ private zoomLevel: number = 1;
     placeholderButton?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.events.onOpenPlaceholders?.();
+    });
+
+    this.floatingHistory.querySelector('.arch-btn--spellcheck')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setSpellcheck(!this.spellcheck);
     });
 
     this.floatingHistory.querySelector('.arch-btn--ai')?.addEventListener('click', (e) => {
@@ -459,6 +475,14 @@ private zoomLevel: number = 1;
 
   public setSpellcheck(enabled: boolean): void {
     this.spellcheck = enabled;
+    const spellBtn = this.floatingHistory?.querySelector<HTMLButtonElement>('.arch-btn--spellcheck');
+    if (spellBtn) {
+      spellBtn.classList.toggle('is-active', enabled);
+      spellBtn.setAttribute('aria-pressed', String(enabled));
+      const label = enabled ? 'Disable spellcheck' : 'Enable spellcheck';
+      spellBtn.title = label;
+      spellBtn.setAttribute('aria-label', label);
+    }
     if (enabled) {
       this.iframe.setAttribute('spellcheck', 'true');
     } else {
@@ -485,6 +509,7 @@ private zoomLevel: number = 1;
       this.runSpellcheck();
     } else {
       clearSpellingHighlights(this.iframe.contentDocument);
+      this.hideSpellcheckPopover();
     }
   }
 
@@ -497,6 +522,169 @@ private zoomLevel: number = 1;
       highlightSpellingErrors(this.iframe.contentDocument);
     }
   }
+
+  public hideSpellcheckPopover(): void {
+    if (this.spellcheckPopover) {
+      this.spellcheckPopover.remove();
+      this.spellcheckPopover = null;
+    }
+  }
+
+    public showSpellcheckPopover(
+    error: { word: string; suggestions: string[]; range: Range },
+    doc: Document
+  ): void {
+    this.hideSpellcheckPopover();
+    if (!this.spellcheck || !error) return;
+
+    let rect: any;
+    try {
+      if (typeof error.range?.getBoundingClientRect === 'function') {
+        rect = error.range.getBoundingClientRect();
+      } else {
+        const parent = error.range?.startContainer?.parentElement;
+        rect = parent?.getBoundingClientRect?.() || { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+      }
+    } catch {
+      rect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    }
+
+    const iframeRect = this.iframe.getBoundingClientRect();
+    const containerRect = this.containerElement.getBoundingClientRect();
+
+    const bar = document.createElement('div');
+    bar.className = 'arch-spellcheck-bar arch-spellcheck-popover';
+
+    const wordLeft = iframeRect.left - containerRect.left + rect.left;
+    const wordBottom = iframeRect.top - containerRect.top + rect.bottom + 6;
+    const maxLeft = Math.max(8, containerRect.width - 240);
+    bar.style.top = `${Math.round(wordBottom)}px`;
+    bar.style.left = `${Math.round(Math.max(8, Math.min(maxLeft, wordLeft)))}px`;
+
+    const primarySuggestions = error.suggestions.slice(0, 2);
+    const secondarySuggestions = error.suggestions.slice(2);
+
+    const primaryButtonsHtml =
+      primarySuggestions.length > 0
+        ? primarySuggestions
+            .map(
+              (s) => `
+          <button class="arch-spellcheck-word-btn arch-spellcheck-suggestion" type="button" data-replacement="${s}" title="Replace with '${s}'">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+            <span>${s}</span>
+          </button>
+        `
+            )
+            .join('')
+        : `<span class="arch-spellcheck-no-sugg">No suggestions</span>`;
+
+    bar.innerHTML = `
+      ${primaryButtonsHtml}
+      <span class="arch-spellcheck-divider"></span>
+      <button class="arch-spellcheck-more-btn" type="button" title="More options" aria-haspopup="true" aria-expanded="false">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <circle cx="12" cy="12" r="1.5"/>
+          <circle cx="19" cy="12" r="1.5"/>
+          <circle cx="5" cy="12" r="1.5"/>
+        </svg>
+        <svg class="arch-spellcheck-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div class="arch-spellcheck-dropdown-menu" style="display: none;">
+        ${
+          secondarySuggestions.length > 0
+            ? secondarySuggestions
+                .map(
+                  (s) => `
+          <button class="arch-spellcheck-dropdown-item arch-spellcheck-suggestion" type="button" data-replacement="${s}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+            <span>${s}</span>
+          </button>
+        `
+                )
+                .join('') + '<div class="arch-spellcheck-dropdown-divider"></div>'
+            : ''
+        }
+        <button class="arch-spellcheck-dropdown-item arch-spellcheck-btn--workspace arch-spellcheck-btn--add" type="button">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/>
+            <path d="M6 6h10"/>
+            <path d="M6 10h10"/>
+          </svg>
+          <span>Add to workspace</span>
+
+        </button>
+        <button class="arch-spellcheck-dropdown-item arch-spellcheck-btn--ignore" type="button">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+          </svg>
+          <span>Ignore</span>
+        </button>
+      </div>
+    `;
+
+    const moreBtn = bar.querySelector<HTMLButtonElement>('.arch-spellcheck-more-btn');
+    const dropdownMenu = bar.querySelector<HTMLElement>('.arch-spellcheck-dropdown-menu');
+
+    moreBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isVisible = dropdownMenu?.style.display !== 'none';
+      if (dropdownMenu) {
+        dropdownMenu.style.display = isVisible ? 'none' : 'flex';
+      }
+      moreBtn.classList.toggle('is-active', !isVisible);
+      moreBtn.setAttribute('aria-expanded', String(!isVisible));
+    });
+
+    bar.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    bar.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      const suggBtn = target.closest<HTMLButtonElement>('.arch-spellcheck-suggestion');
+      if (suggBtn) {
+        const replacement = suggBtn.getAttribute('data-replacement');
+        if (replacement) {
+          try {
+            error.range.deleteContents();
+            const textNode = doc.createTextNode(replacement);
+            error.range.insertNode(textNode);
+            const cleanHtml = this.getCleanHTML();
+            this.lastRenderedHtml = cleanHtml;
+            this.events.onContentChange(cleanHtml);
+            this.runSpellcheck();
+          } catch {
+            // ignore range error
+          }
+          this.hideSpellcheckPopover();
+        }
+        return;
+      }
+
+      if (target.closest('.arch-spellcheck-btn--workspace, .arch-spellcheck-btn--add')) {
+        addWordToWorkspace(error.word);
+        this.runSpellcheck();
+        this.hideSpellcheckPopover();
+        return;
+      }
+
+      if (target.closest('.arch-spellcheck-btn--ignore')) {
+        ignoreSpellingWord(error.word);
+        this.runSpellcheck();
+        this.hideSpellcheckPopover();
+        return;
+      }
+    });
+
+    this.overlayLayer.appendChild(bar);
+    this.spellcheckPopover = bar;
+  }
+
 
   public getElement(): HTMLElement {
     return this.element;
@@ -695,7 +883,10 @@ private zoomLevel: number = 1;
     if (!cand.active) {
       if (Math.hypot(dx, dy) < 5) return;
 
-      this.selectUnit(cand.unit, cand.unit);
+      this.selectUnit(
+        this.selectedElement && cand.unit.contains(this.selectedElement) ? this.selectedElement : cand.unit,
+        cand.unit
+      );
       this.removeFloatingToolbar();
 
       // Threshold exceeded -> activate Figma Pointer Drag!
@@ -959,24 +1150,36 @@ private zoomLevel: number = 1;
       }
     }
 
-    const isHorizontalDrag = effectiveDragged ? detectAxis(effectiveDragged) === 'horizontal' : false;
+    const sourceCol = effectiveDragged
+      ? (isColumnElement(effectiveDragged) ? effectiveDragged : findEnclosingColumn(effectiveDragged))
+      : null;
+    const isSiblingColSwap = Boolean(
+      sourceCol &&
+      targetUnit &&
+      isColumnElement(targetUnit) &&
+      sourceCol !== targetUnit &&
+      sourceCol.parentElement === targetUnit.parentElement
+    );
+    const activeMoveUnit = isSiblingColSwap && sourceCol ? sourceCol : effectiveDragged;
+
+    const isHorizontalDrag = activeMoveUnit ? detectAxis(activeMoveUnit) === 'horizontal' : false;
 
     // Oscillation-free untransformed slot hit-testing during horizontal drag:
     // (columns, menu links with display:inline-block, social icon strips, etc.)
     if (
-      effectiveDragged &&
+      activeMoveUnit &&
       isHorizontalDrag &&
-      effectiveDragged.parentElement &&
-      (effectiveDragged.parentElement.contains(rawTarget) || rawTarget.contains(effectiveDragged.parentElement))
+      activeMoveUnit.parentElement &&
+      (activeMoveUnit.parentElement.contains(rawTarget) || rawTarget.contains(activeMoveUnit.parentElement))
     ) {
-      const peers = getMoveableSiblings(effectiveDragged);
+      const peers = getMoveableSiblings(activeMoveUnit);
       this.cacheSiblingSlots(peers);
       if (peers.length >= 2 && this.getSlotRect(peers[0]).width > 0) {
         const hitCol = peers.find((col) => {
           const r = this.getSlotRect(col);
           return iframeRelativeX >= r.left && iframeRelativeX <= r.right;
         });
-        if (hitCol === effectiveDragged) {
+        if (hitCol === activeMoveUnit) {
           this.clearDropIndicators(true);
           this.hoveredDropTarget = null;
           return;
@@ -988,10 +1191,10 @@ private zoomLevel: number = 1;
     }
 
     // Same for vertical drag (rows / blocks): hit-test the pointer against each sibling's cached untransformed slot.
-    if (effectiveDragged && !isHorizontalDrag && effectiveDragged.parentElement) {
-      const peers = getMoveableSiblings(effectiveDragged);
+    if (activeMoveUnit && !isHorizontalDrag && activeMoveUnit.parentElement) {
+      const peers = getMoveableSiblings(activeMoveUnit);
       this.cacheSiblingSlots(peers);
-      const parentRect = effectiveDragged.parentElement.getBoundingClientRect();
+      const parentRect = activeMoveUnit.parentElement.getBoundingClientRect();
       if (
         peers.length >= 2 &&
         parentRect.width > 0 &&
@@ -1004,7 +1207,7 @@ private zoomLevel: number = 1;
           const r = this.getSlotRect(p);
           return iframeRelativeY >= r.top && iframeRelativeY <= r.bottom;
         });
-        if (hit === effectiveDragged) {
+        if (hit === activeMoveUnit) {
           this.clearDropIndicators(true);
           this.hoveredDropTarget = null;
           return;
@@ -1013,7 +1216,7 @@ private zoomLevel: number = 1;
           // Entry threshold on tall neighbors (`height >= 140px`): require crossing at least 15% (up to 24px)
           // past the shared edge before flipping the slot, preventing 1px boundary jumps.
           const r = this.getSlotRect(hit);
-          const sIdx = peers.indexOf(effectiveDragged);
+          const sIdx = peers.indexOf(activeMoveUnit);
           const hIdx = peers.indexOf(hit);
           if (hit !== this.hoveredDropTarget && r.height >= 140 && Math.abs(hIdx - sIdx) === 1) {
             const margin = Math.min(24, r.height * 0.15);
@@ -1033,12 +1236,12 @@ private zoomLevel: number = 1;
     if (
       !targetUnit ||
       targetUnit === this.draggedUnit ||
-      targetUnit === effectiveDragged ||
+      targetUnit === activeMoveUnit ||
       targetUnit.tagName.toLowerCase() === 'body'
     ) {
       if (
-        effectiveDragged &&
-        (targetUnit === this.draggedUnit || targetUnit === effectiveDragged)
+        activeMoveUnit &&
+        (targetUnit === this.draggedUnit || targetUnit === activeMoveUnit)
       ) {
         this.clearDropIndicators(true);
         this.hoveredDropTarget = null;
@@ -1046,19 +1249,48 @@ private zoomLevel: number = 1;
       return;
     }
 
-    const rect = this.getSlotRect(targetUnit);
+    let rect = this.getSlotRect(targetUnit);
 
-    const isHorizontal =
-      Boolean(targetUnit && effectiveDragged && detectAxis(targetUnit) === 'horizontal' && isHorizontalDrag);
-    let isBefore = isHorizontal
+    const isHorizontalInitial =
+      Boolean(targetUnit && activeMoveUnit && detectAxis(targetUnit) === 'horizontal' && isHorizontalDrag);
+    let isBefore = isHorizontalInitial
       ? iframeRelativeX < rect.left + rect.width / 2
       : iframeRelativeY < rect.top + rect.height / 2;
 
+    // When moving an element from a sibling column (e.g. image) into another column (e.g. text),
+    // automatically escalate to swapping the columns if the dropping position is after text!
+    const targetCol = isColumnElement(targetUnit) ? targetUnit : findEnclosingColumn(targetUnit);
+    const isSiblingCol = Boolean(
+      sourceCol &&
+      targetCol &&
+      sourceCol !== targetCol &&
+      (sourceCol.parentElement === targetCol.parentElement ||
+        sourceCol.closest('table.row, section') === targetCol.closest('table.row, section'))
+    );
+
+    let effectiveActiveUnit = activeMoveUnit;
+    let isHorizontal = isHorizontalInitial;
+
+    const isImageDrag = Boolean(
+      effectiveDragged && (
+        isColumnElement(effectiveDragged) ||
+        isImageComponent(effectiveDragged) ||
+        Boolean(effectiveDragged.querySelector('img') && !effectiveDragged.querySelector('p, h1, h2, h3, h4, h5, h6'))
+      )
+    );
+
+    if (isSiblingCol && sourceCol && targetCol && (isColumnElement(targetUnit) || (isImageDrag && !isBefore))) {
+      targetUnit = targetCol;
+      effectiveActiveUnit = sourceCol;
+      isHorizontal = true;
+      rect = this.getSlotRect(targetCol);
+    }
+
     // If dragging onto a sibling in the same container (e.g. 2-column or 3-column horizontal reorder,
     // or adjacent row swap), always show the Figma insertion line on the directional target edge!
-    if (effectiveDragged && effectiveDragged.parentElement === targetUnit.parentElement) {
-      const peers = getMoveableSiblings(effectiveDragged);
-      const sIdx = peers.indexOf(effectiveDragged);
+    if (effectiveActiveUnit && effectiveActiveUnit.parentElement === targetUnit.parentElement) {
+      const peers = getMoveableSiblings(effectiveActiveUnit);
+      const sIdx = peers.indexOf(effectiveActiveUnit);
       const tIdx = peers.indexOf(targetUnit);
       if (sIdx !== -1 && tIdx !== -1 && sIdx !== tIdx) {
         isBefore = sIdx > tIdx;
@@ -1071,25 +1303,25 @@ private zoomLevel: number = 1;
     if (
       this.hoveredDropTarget === targetUnit &&
       this.hoveredDropPosition === nextPosition &&
-      this.dropMemoDragged === effectiveDragged &&
+      this.dropMemoDragged === activeMoveUnit &&
       this.dropIndicatorEl
     ) {
       return;
     }
-    this.dropMemoDragged = effectiveDragged;
+    this.dropMemoDragged = activeMoveUnit;
 
     this.clearDropIndicators(false, true);
     this.hoveredDropTarget = targetUnit;
     this.hoveredDropPosition = nextPosition;
 
     const isDisplacingSiblings = Boolean(
-      effectiveDragged &&
-        effectiveDragged.parentElement === targetUnit.parentElement &&
-        detectAxis(effectiveDragged) === detectAxis(targetUnit)
+      effectiveActiveUnit &&
+        effectiveActiveUnit.parentElement === targetUnit.parentElement &&
+        detectAxis(effectiveActiveUnit) === detectAxis(targetUnit)
     );
 
-    if (isDisplacingSiblings && effectiveDragged) {
-      this.applySiblingDisplacementPreview(effectiveDragged, targetUnit, this.hoveredDropPosition);
+    if (isDisplacingSiblings && effectiveActiveUnit) {
+      this.applySiblingDisplacementPreview(effectiveActiveUnit, targetUnit, this.hoveredDropPosition);
     } else {
       this.clearColumnDisplacementPreview(true);
       if (isBefore) {
@@ -1381,19 +1613,42 @@ private zoomLevel: number = 1;
       this.draggedUnit = null;
       source.classList.remove('arch-dragging-source');
       if (targetUnit && source !== targetUnit) {
+        const sourceCol = isColumnElement(source) ? source : findEnclosingColumn(source);
+        const targetCol = isColumnElement(targetUnit) ? targetUnit : findEnclosingColumn(targetUnit);
+        const isSiblingCol = Boolean(
+          sourceCol &&
+          targetCol &&
+          sourceCol !== targetCol &&
+          (sourceCol.parentElement === targetCol.parentElement ||
+            sourceCol.closest('table.row, section') === targetCol.closest('table.row, section'))
+        );
+        const isImageDrag = Boolean(
+          source && (
+            isColumnElement(source) ||
+            isImageComponent(source) ||
+            Boolean(source.querySelector('img') && !source.querySelector('p, h1, h2, h3, h4, h5, h6'))
+          )
+        );
+        const shouldSwapCols = isSiblingCol && (isColumnElement(targetUnit) || (isImageDrag && position === 'after'));
+        const moveSource = (shouldSwapCols && sourceCol) ? sourceCol : source;
+        const moveTarget = (shouldSwapCols && targetCol) ? targetCol : targetUnit;
         const snapshotBefore = this.getCleanHTML();
-        const moved = moveUnitToTarget(source, targetUnit, position, true);
+        const moved = moveUnitToTarget(moveSource, moveTarget, position, true);
         if (moved) {
           const ifrDoc = this.iframe.contentDocument;
           if (ifrDoc && !validateEmailStructure(ifrDoc).valid) {
             this.update({ version: '1.0', settings: {} as any, blocks: [], rawHtml: snapshotBefore }, null, true);
             return;
           }
-          this.selectUnit(source, source);
+          const nextSelectable =
+            this.selectedElement && moveSource.contains(this.selectedElement) ? this.selectedElement : moveSource;
+          this.selectUnit(nextSelectable, moveSource);
           this.onStructureChanged();
         }
       } else {
-        this.selectUnit(source, source);
+        const nextSelectable =
+          this.selectedElement && source.contains(this.selectedElement) ? this.selectedElement : source;
+        this.selectUnit(nextSelectable, source);
       }
       return;
     }
@@ -1442,18 +1697,13 @@ private zoomLevel: number = 1;
 
     if (!hasBlocks && !hasRawHtml) {
       this.clearSelection();
-      let emptyState = this.containerElement.querySelector<HTMLElement>('.arch-canvas-empty');
-      if (!emptyState) {
-        emptyState = document.createElement('div');
-        emptyState.className = 'arch-canvas-empty';
-        emptyState.innerHTML = `
-          <p style="font-weight: 600; font-size: 16px; margin: 0 0 6px 0;">This email is empty</p>
-          <p style="margin: 0; color: var(--arch-text-secondary); font-size: 13px;">
-            Drag or click blocks from the left palette or import a prebuilt HTML newsletter.
-          </p>
-        `;
-        this.containerElement.insertBefore(emptyState, this.overlayLayer);
+      this.lastRenderedHtml = '';
+      this.frameMeta = undefined;
+      const ifrDoc = this.iframe.contentDocument;
+      if (ifrDoc && ifrDoc.body) {
+        ifrDoc.body.innerHTML = '';
       }
+      this.containerElement.querySelector('.arch-canvas-empty')?.remove();
       this.iframe.style.display = 'none';
       this.overlayLayer.style.display = 'none';
       this.emitLayersUpdate();
@@ -1588,6 +1838,9 @@ private zoomLevel: number = 1;
         outline-offset: -2px !important;
       }
       .arch-editing-text.arch-selected-element {
+        outline: none !important;
+      }
+      [contenteditable="true"].arch-selected-element {
         outline: none !important;
       }
       .arch-selected-element.arch-has-hovered-child {
@@ -1818,13 +2071,8 @@ private zoomLevel: number = 1;
           return;
         }
 
-        // If user is in Text Edit Mode inside the selected element or active editing host, allow normal mouse drag-selection of text!
-        if (
-          this.isEditingText &&
-          ((this.activeMoveableUnit && this.activeMoveableUnit.contains(target)) ||
-            (this.selectedElement && this.selectedElement.contains(target)) ||
-            Boolean(target.closest('.arch-editing-text')))
-        ) {
+        // If user is in Text Edit Mode inside the active editing host, allow normal mouse drag-selection of text!
+        if (this.isEditingText && Boolean(target.closest('.arch-editing-text'))) {
           return;
         }
 
@@ -2049,12 +2297,9 @@ private zoomLevel: number = 1;
     );
 
     const onScroll = () => {
-      const target = this.activeMoveableUnit || this.hoveredUnit;
-      if (target && (this.floatingToolbar || this.bottomActions)) {
-        this.positionFloatingToolbar(target, this.floatingToolbar || undefined);
-      }
+      this.syncHUDPosition();
     };
-    doc.addEventListener('scroll', onScroll, { passive: true, signal });
+    doc.addEventListener('scroll', onScroll, { passive: true, capture: true, signal });
     this.iframe.contentWindow?.addEventListener('scroll', onScroll, { passive: true, signal });
     doc.addEventListener('wheel', (e) => this.handleZoomWheel(e), { passive: false, signal });
 
@@ -2174,7 +2419,7 @@ private zoomLevel: number = 1;
     }
     if (host.getAttribute('contenteditable') !== 'true') {
       host.setAttribute('contenteditable', 'true');
-      host.setAttribute('spellcheck', 'false');
+      host.setAttribute('spellcheck', this.spellcheck ? 'true' : 'false');
     }
 
     if (this.contentResizeObserver && host) {
@@ -2313,27 +2558,20 @@ private zoomLevel: number = 1;
       return;
     }
 
-    // If user is currently editing text inside the selected unit, let them place the caret freely!
-    if (
-      this.isEditingText &&
-      !target.closest('img') &&
-      ((this.activeMoveableUnit && this.activeMoveableUnit.contains(target)) ||
-        (this.selectedElement && this.selectedElement.contains(target)) ||
-        Boolean(target.closest('.arch-editing-text')))
-    ) {
-      const host = findEditableTextHost(target, this.activeMoveableUnit);
-      const currentHost = this.iframe.contentDocument?.querySelector<HTMLElement>('.arch-editing-text');
-      if (host && host !== currentHost) {
-        this.exitTextEditMode();
-        this.enterTextEditMode(host, this.findMoveableUnit(host), {
-          clientX: e.clientX,
-          clientY: e.clientY
-        });
-        return;
+    const ifrDoc = this.iframe.contentDocument;
+    if (this.spellcheck && ifrDoc) {
+      const err = findSpellingErrorAt(ifrDoc, e.clientX, e.clientY);
+      if (err) {
+        this.showSpellcheckPopover(err, ifrDoc);
+      } else if (this.spellcheckPopover) {
+        this.hideSpellcheckPopover();
       }
-      if (host && !host.contains(target)) {
-        host.focus();
-      }
+    } else if (this.spellcheckPopover) {
+      this.hideSpellcheckPopover();
+    }
+
+    // If user is currently editing text inside the active editing host, let them place the caret freely!
+    if (this.isEditingText && !target.closest('img') && Boolean(target.closest('.arch-editing-text'))) {
       return;
     }
 
@@ -2343,7 +2581,6 @@ private zoomLevel: number = 1;
     }
 
     const tag = target.tagName.toLowerCase();
-    const ifrDoc = this.iframe.contentDocument;
 
     // Deselect if user clicked on the body, html, outer wrapper table, or canvas background
     if (
@@ -2372,29 +2609,45 @@ private zoomLevel: number = 1;
       return;
     }
 
+    const image = target.closest<HTMLImageElement>('img');
+    if (image) {
+      this.exitTextEditMode();
+      const imageCol = findEnclosingColumn(image);
+      if (
+        imageCol &&
+        this.activeMoveableUnit !== imageCol &&
+        this.activeMoveableUnit !== image &&
+        this.selectedElement !== image
+      ) {
+        this.selectUnit(imageCol, imageCol);
+      } else {
+        this.selectUnit(image, image);
+      }
+      return;
+    }
+
+    const textHost = target.closest<HTMLElement>('[contenteditable="true"]');
+    if (!this.readOnly && textHost && !e.metaKey && !e.ctrlKey) {
+      const moveUnit = this.findMoveableUnit(textHost);
+      if (this.selectedElement === textHost && !this.isEditingText) {
+        this.enterTextEditMode(textHost, moveUnit, {
+          clientX: e.clientX,
+          clientY: e.clientY
+        });
+      } else {
+        this.exitTextEditMode();
+        this.selectUnit(textHost, moveUnit);
+        const err = this.spellcheck && ifrDoc ? findSpellingErrorAt(ifrDoc, e.clientX, e.clientY) : null;
+        if (err && ifrDoc) this.showSpellcheckPopover(err, ifrDoc);
+      }
+      return;
+    }
+
     // Programmatic synthetic test clicks (`detail === 0 && !isTrusted`) or `Cmd/Ctrl + Click` deep-selects the leaf block
     if ((!e.isTrusted && e.detail === 0) || e.metaKey || e.ctrlKey) {
       const deepUnit = this.findMoveableUnit(selectable);
       this.exitTextEditMode();
       this.selectUnit(selectable, deepUnit);
-      return;
-    }
-
-    const image = target.closest<HTMLImageElement>('img');
-    if (image) {
-      this.exitTextEditMode();
-      this.selectUnit(image, image);
-      return;
-    }
-
-    const textHost = target.closest<HTMLElement>('[contenteditable="true"]');
-    if (!this.readOnly && textHost) {
-      this.exitTextEditMode();
-      const moveUnit = this.findMoveableUnit(textHost);
-      this.enterTextEditMode(textHost, moveUnit, {
-        clientX: e.clientX,
-        clientY: e.clientY
-      });
       return;
     }
 
@@ -2442,6 +2695,13 @@ private zoomLevel: number = 1;
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
+    const image = target.closest<HTMLImageElement>('img');
+    if (image) {
+      this.exitTextEditMode();
+      this.selectUnit(image, image);
+      return;
+    }
+
     // If currently editing text, let the browser's native text selection (double-click to select word, triple-click to select paragraph) work without interruption!
     if (
       this.isEditingText &&
@@ -2455,6 +2715,12 @@ private zoomLevel: number = 1;
     const anchor = target.closest('a');
     if (anchor) {
       e.preventDefault();
+    }
+
+    const textHost = target.closest<HTMLElement>('[contenteditable="true"]');
+    if (textHost && this.selectedElement === textHost && !this.isEditingText) {
+      this.enterTextEditMode(textHost, this.findMoveableUnit(textHost), { clientX: e.clientX, clientY: e.clientY }, true);
+      return;
     }
 
     const selectable = (target.closest('img, a, h1, h2, h3, h4, h5, h6, p, li, hr, td, div, section') ||
@@ -2510,7 +2776,11 @@ private zoomLevel: number = 1;
     this.clearSelection();
     this.selectedElement = effectiveSelectable;
     this.activeMoveableUnit = resolvedUnit;
-    resolvedUnit.classList.add('arch-selected-element');
+    const selectedTarget =
+      effectiveSelectable.getAttribute('contenteditable') === 'true'
+        ? effectiveSelectable
+        : resolvedUnit;
+    selectedTarget.classList.add('arch-selected-element');
 
     this.renderFloatingToolbar(resolvedUnit, effectiveSelectable);
 
@@ -2654,7 +2924,7 @@ private zoomLevel: number = 1;
       this.selectionOverlay = selOverlay;
     }
 
-    if (editableHost && (this.isEditingText || this.selectedElement === editableHost)) {
+    if (!this.isEditingText && editableHost && this.selectedElement === editableHost) {
       const moveHandle = document.createElement('button');
       moveHandle.type = 'button';
       moveHandle.className = 'arch-canvas-move-handle';
@@ -2677,44 +2947,46 @@ private zoomLevel: number = 1;
       this.moveHandle = moveHandle;
     }
 
-    // 1. Bottom Action Bar (Component, Delete, Duplicate Attached to Bottom Edge)
-    const effectiveActionUnit =
-      (this.activeMoveableUnit && this.activeMoveableUnit.classList?.contains('arch-selected-element') ? this.activeMoveableUnit : null) ||
-      (unit && unit.classList?.contains('arch-selected-element') ? unit : null) ||
-      unit;
+    // 1. Bottom Action Bar (Component, Delete, Duplicate Attached to Bottom Edge) — hidden during text edit mode
+    if (!this.isEditingText) {
+      const effectiveActionUnit =
+        (this.activeMoveableUnit && this.activeMoveableUnit.classList?.contains('arch-selected-element') ? this.activeMoveableUnit : null) ||
+        (unit && unit.classList?.contains('arch-selected-element') ? unit : null) ||
+        unit;
 
-    const bottomActions = document.createElement('div');
-    bottomActions.className = 'arch-rge-bottom-actions';
-    bottomActions.innerHTML = `
-      <button type="button" class="arch-rge-action-btn btn-rge-component btn-rge-comment" title="Component">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.536 11.293a1 1 0 0 0 0 1.414l2.376 2.377a1 1 0 0 0 1.414 0l2.377-2.377a1 1 0 0 0 0-1.414l-2.377-2.377a1 1 0 0 0-1.414 0z"/><path d="M2.297 11.293a1 1 0 0 0 0 1.414l2.377 2.377a1 1 0 0 0 1.414 0l2.377-2.377a1 1 0 0 0 0-1.414L6.088 8.916a1 1 0 0 0-1.414 0z"/><path d="M8.916 17.912a1 1 0 0 0 0 1.415l2.377 2.376a1 1 0 0 0 1.414 0l2.377-2.376a1 1 0 0 0 0-1.415l-2.377-2.376a1 1 0 0 0-1.414 0z"/><path d="M8.916 4.674a1 1 0 0 0 0 1.414l2.377 2.376a1 1 0 0 0 1.414 0l2.377-2.376a1 1 0 0 0 0-1.414l-2.377-2.377a1 1 0 0 0-1.414 0z"/></svg>
-      </button>
-      <button type="button" class="arch-rge-action-btn btn-rge-del" title="Delete element">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-      </button>
-      <button type="button" class="arch-rge-action-btn btn-rge-dup" title="Copy / Duplicate element">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-      </button>
-    `;
+      const bottomActions = document.createElement('div');
+      bottomActions.className = 'arch-rge-bottom-actions';
+      bottomActions.innerHTML = `
+        <button type="button" class="arch-rge-action-btn btn-rge-component btn-rge-comment" title="Component">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.536 11.293a1 1 0 0 0 0 1.414l2.376 2.377a1 1 0 0 0 1.414 0l2.377-2.377a1 1 0 0 0 0-1.414l-2.377-2.377a1 1 0 0 0-1.414 0z"/><path d="M2.297 11.293a1 1 0 0 0 0 1.414l2.377 2.377a1 1 0 0 0 1.414 0l2.377-2.377a1 1 0 0 0 0-1.414L6.088 8.916a1 1 0 0 0-1.414 0z"/><path d="M8.916 17.912a1 1 0 0 0 0 1.415l2.377 2.376a1 1 0 0 0 1.414 0l2.377-2.376a1 1 0 0 0 0-1.415l-2.377-2.376a1 1 0 0 0-1.414 0z"/><path d="M8.916 4.674a1 1 0 0 0 0 1.414l2.377 2.376a1 1 0 0 0 1.414 0l2.377-2.376a1 1 0 0 0 0-1.414l-2.377-2.377a1 1 0 0 0-1.414 0z"/></svg>
+        </button>
+        <button type="button" class="arch-rge-action-btn btn-rge-del" title="Delete element">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        <button type="button" class="arch-rge-action-btn btn-rge-dup" title="Copy / Duplicate element">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+      `;
 
-    bottomActions.querySelector('.btn-rge-del')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.removeSelectedElement(effectiveActionUnit);
-    });
+      bottomActions.querySelector('.btn-rge-del')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.removeSelectedElement(effectiveActionUnit);
+      });
 
-    bottomActions.querySelector('.btn-rge-dup')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.duplicateSelectedElement(effectiveActionUnit);
-    });
+      bottomActions.querySelector('.btn-rge-dup')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.duplicateSelectedElement(effectiveActionUnit);
+      });
 
-    bottomActions.querySelector('.btn-rge-component, .btn-rge-comment')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const componentBtn = document.querySelector<HTMLButtonElement>('#btn-prop-component, #btn-prop-comment');
-      componentBtn?.click();
-    });
+      bottomActions.querySelector('.btn-rge-component, .btn-rge-comment')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const componentBtn = document.querySelector<HTMLButtonElement>('#btn-prop-component, #btn-prop-comment');
+        componentBtn?.click();
+      });
 
-    this.overlayLayer.appendChild(bottomActions);
-    this.bottomActions = bottomActions;
+      this.overlayLayer.appendChild(bottomActions);
+      this.bottomActions = bottomActions;
+    }
 
     // 3. Floating Rich Text Toolbar (ONLY shown when actively in text edit mode)
     const unitRole = classifyUnitRole(unit);
@@ -2960,8 +3232,8 @@ private zoomLevel: number = 1;
         !targetImg &&
         !isButton &&
         !this.isEditingText &&
-        (isTextLeafElement(unit) ||
-          (isTextLeafElement(selectedEl) && (unit === selectedEl || unit.contains(selectedEl))));
+        isTextLeafElement(unit) &&
+        unit === selectedEl;
       const targetText = isDirectTextSelected ? (TextAdapter.getTextHost(selectedEl, unit) || selectedEl) : null;
 
       let resizableTarget: HTMLElement | null = null;
@@ -3239,8 +3511,8 @@ private zoomLevel: number = 1;
       !targetImg &&
       !isButton &&
       !this.isEditingText &&
-      (isTextLeafElement(unit) ||
-        (isTextLeafElement(selectedEl) && (unit === selectedEl || unit.contains(selectedEl))));
+      isTextLeafElement(unit) &&
+      unit === selectedEl;
 
     const editableHost = findEditableTextHost(selectedEl, unit);
     const textMoveTarget = editableHost &&
@@ -3257,7 +3529,10 @@ private zoomLevel: number = 1;
       targetNode = TextAdapter.getTextHost(selectedEl, unit) || selectedEl;
     }
 
-    const effectiveTargetEl = textMoveTarget || targetNode || selectedEl;
+    const effectiveTargetEl =
+      (this.isEditingText && !isButton && editableHost)
+        ? editableHost
+        : (textMoveTarget || targetNode || selectedEl);
     const elRect = effectiveTargetEl?.getBoundingClientRect();
     const targetRect =
       elRect && (elRect.width > 0 || elRect.height > 0)
@@ -3289,26 +3564,25 @@ private zoomLevel: number = 1;
       this.bottomActions.style.left = `${actionsLeft}px`;
     }
 
-    // 3. Floating rich-text toolbar
+    // 3. Floating rich-text toolbar: top-right above selected element border with a consistent gap,
+    //    or bottom-left below the border with the same gap when top space is insufficient.
     const tb = this.textToolbar || toolbar;
     if (tb) {
-      const tbUnit =
-        (this.isEditingText && this.iframe.contentDocument?.querySelector<HTMLElement>('.arch-editing-text')) ||
-        effectiveTargetEl ||
-        unit;
-      const tbRect = tbUnit.getBoundingClientRect();
-      const tbTop = offsetY + tbRect.top * zoom;
-      const tbLeft = offsetX + tbRect.left * zoom;
-      const tbBottom = tbTop + tbRect.height * zoom;
+      const toolbarGap = 6;
+      const edgePadding = 6;
       const tbWidth = tb.offsetWidth || 340;
       const tbHeight = tb.offsetHeight || 60;
-      const fitsAbove = tbTop >= tbHeight + 8;
+      const fitsAbove = targetTop - tbHeight - toolbarGap >= edgePadding;
       const top = fitsAbove
-        ? Math.max(4, tbTop - tbHeight - 6)
-        : Math.min(containerRect.height - tbHeight - 4, tbBottom + 32);
-      const left = Math.max(4, Math.min(tbLeft, containerRect.width - tbWidth - 4));
-      tb.style.top = `${top}px`;
-      tb.style.left = `${left}px`;
+        ? targetTop - tbHeight - toolbarGap
+        : targetBottom + toolbarGap;
+      const rawLeft = targetLeft;
+
+
+      const maxLeft = Math.max(edgePadding, containerRect.width - tbWidth - edgePadding);
+      const left = Math.max(edgePadding, Math.min(rawLeft, maxLeft));
+      tb.style.top = `${Math.round(top)}px`;
+      tb.style.left = `${Math.round(left)}px`;
     }
 
     // 4. Selection overlay (tint for selections; move-target border during text editing)
@@ -3324,6 +3598,7 @@ private zoomLevel: number = 1;
         this.selectionOverlay.style.left = `${targetLeft}px`;
         this.selectionOverlay.style.width = width;
         this.selectionOverlay.style.height = height;
+        this.selectionOverlay.style.backgroundColor = this.isEditingText ? 'transparent' : '';
 
         try {
           const comp = this.iframe.contentWindow?.getComputedStyle(effectiveTargetEl);
@@ -3526,6 +3801,7 @@ private zoomLevel: number = 1;
    * Clears selection outlines and floating toolbar.
    */
   public clearSelection(): void {
+    this.hideSpellcheckPopover();
     this.isEditingText = false;
     if (this.activeMoveableUnit) {
       this.activeMoveableUnit.classList.remove('arch-selected-element');
@@ -3730,12 +4006,52 @@ private zoomLevel: number = 1;
   /**
    * Inserts a context-aware email block at the target unit or canonical column slot container (Fixes R3).
    */
+  public ensureCanvasReadyForContent(): Document {
+    this.containerElement.querySelector('.arch-canvas-empty')?.remove();
+    this.iframe.style.display = '';
+    this.overlayLayer.style.display = '';
+
+    if (!this.containerElement.contains(this.iframe)) {
+      this.containerElement.innerHTML = '';
+      this.containerElement.appendChild(this.iframe);
+      this.containerElement.appendChild(this.overlayLayer);
+    }
+
+    let ifrDoc = this.iframe.contentDocument;
+    if (!ifrDoc || !ifrDoc.body || !ifrDoc.body.innerHTML.trim() || !ifrDoc.querySelector('table')) {
+      const baseEnvelope = compileToEmailHtml({
+        version: '1.0',
+        settings: {
+          contentWidth: '600px',
+          backgroundColor: '#f4f4f7',
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+          textColor: '#334155'
+        },
+        blocks: []
+      });
+      this.lastRenderedHtml = baseEnvelope;
+      this.frameMeta = extractFrameMeta(baseEnvelope);
+      const safeHtml = sanitizeEmailHtml(baseEnvelope);
+      const tokenized = tokenizeTemplateTags(safeHtml, this.frameMeta.tokens);
+      if (ifrDoc) {
+        ifrDoc.open();
+        ifrDoc.write(tokenized.html);
+        ifrDoc.close();
+        sanitizeDomTree(ifrDoc);
+        this.injectEditorStyles(ifrDoc);
+        this.enableDirectEditing(ifrDoc);
+        this.bindIframeEvents(ifrDoc);
+      }
+    }
+    return this.iframe.contentDocument!;
+  }
+
   public insertBlock(
     type: BlockType,
     targetElement?: HTMLElement | null,
     position: 'before' | 'after' = 'after'
   ): void {
-    const ifrDoc = this.iframe.contentDocument;
+    const ifrDoc = this.ensureCanvasReadyForContent();
     if (!ifrDoc || !ifrDoc.body) return;
 
     const refUnit = targetElement || this.activeMoveableUnit;
@@ -3799,7 +4115,7 @@ private zoomLevel: number = 1;
     targetElement?: HTMLElement | null,
     position: 'before' | 'after' = 'after'
   ): void {
-    const ifrDoc = this.iframe.contentDocument;
+    const ifrDoc = this.ensureCanvasReadyForContent();
     if (!ifrDoc || !ifrDoc.body) return;
 
     const refUnit = targetElement || this.activeMoveableUnit;
@@ -3862,7 +4178,7 @@ private zoomLevel: number = 1;
     targetElement?: HTMLElement | null,
     position: 'before' | 'after' = 'after'
   ): void {
-    const ifrDoc = this.iframe.contentDocument;
+    const ifrDoc = this.ensureCanvasReadyForContent();
     if (!ifrDoc || !ifrDoc.body) return;
 
     const refUnit = targetElement || this.activeMoveableUnit;
@@ -3953,9 +4269,12 @@ private zoomLevel: number = 1;
    * restoring the original DOCTYPE, `<html xmlns:v>` attributes, and template tags.
    */
   public getCleanHTML(): string {
+    if (!this.lastRenderedHtml) {
+      return '';
+    }
     const ifrDoc = this.iframe.contentDocument;
-    if (!ifrDoc || !ifrDoc.documentElement || !ifrDoc.body) {
-      return this.lastRenderedHtml || '';
+    if (!ifrDoc || !ifrDoc.documentElement || !ifrDoc.body || !ifrDoc.body.innerHTML.trim()) {
+      return '';
     }
     return serializeCleanDocument(ifrDoc, this.frameMeta);
   }

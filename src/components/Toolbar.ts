@@ -270,20 +270,6 @@ export class Toolbar {
             <span>Mobile</span>
           </button>
         </div>
-        <div class="arch-btn-group arch-sidebar-switcher" role="group" aria-label="Sidebar position">
-          <button class="arch-btn arch-btn--icon arch-btn--sidebar-left" type="button" data-sidebar-position="left" title="Sidebar on left" aria-label="Sidebar on left" aria-pressed="false">
-            <svg class="arch-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect width="18" height="18" x="3" y="3" rx="2"/>
-              <path d="M9 3v18"/>
-            </svg>
-          </button>
-          <button class="arch-btn arch-btn--icon arch-btn--sidebar-right" type="button" data-sidebar-position="right" title="Sidebar on right" aria-label="Sidebar on right" aria-pressed="false">
-            <svg class="arch-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect width="18" height="18" x="3" y="3" rx="2"/>
-              <path d="M15 3v18"/>
-            </svg>
-          </button>
-        </div>
       </div>
       <div class="arch-editor__actions">
         ${this.actions.importHtml ? `
@@ -357,9 +343,7 @@ export class Toolbar {
     });
 
     this.element.querySelector('.arch-btn--clear')?.addEventListener('click', () => {
-      if (confirm('Are you sure you want to clear all blocks?')) {
-        this.events.onClear();
-      }
+      this.events.onClear();
     });
   }
 

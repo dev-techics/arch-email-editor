@@ -44,6 +44,7 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/nspell": "^2.1.6",
     "@types/react": "^19.3.0",
     "@types/typo-js": "^1.2.2",
     "jsdom": "^26.0.0",
@@ -57,8 +58,11 @@
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/state": "^6.7.6",
     "codemirror": "^6.0.2",
+    "dictionary-en": "^4.0.0",
+    "dictionary-en-gb": "^3.0.0",
     "emoji-picker-element": "^1.29.1",
     "lucide": "^1.61.0",
+    "nspell": "^2.1.5",
     "typo-js": "^1.4.0"
   }
 }

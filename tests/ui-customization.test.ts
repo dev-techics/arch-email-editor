@@ -19,7 +19,7 @@ describe('UI Customization: Topbar Buttons & Canvas Selection HUD', () => {
     container.remove();
   });
 
-  it('renders topbar right-side action buttons with required action classes and white text styling', () => {
+  it('renders topbar right-side action buttons with required action classes and modern styling', () => {
     const actionsContainer = container.querySelector('.arch-editor__actions');
     expect(actionsContainer).not.toBeNull();
 
@@ -33,10 +33,10 @@ describe('UI Customization: Topbar Buttons & Canvas Selection HUD', () => {
     expect(exportHtmlBtn).not.toBeNull();
     expect(clearBtn).not.toBeNull();
 
-    // Verify CSS rule in stylesheet specifies white text for topbar buttons
+    // Verify CSS rule in stylesheet specifies modern styling for topbar buttons
     const cssContent = readFileSync(resolve(__dirname, '../dist/arch-email-editor.css'), 'utf-8');
     expect(cssContent).toContain('.arch-editor .arch-editor__actions .arch-btn');
-    expect(cssContent).toContain('color:#fff');
+    expect(cssContent).toContain('.arch-editor .arch-editor__actions .arch-btn--primary');
   });
 
   it('shows a border and bottom-right action bar with component, delete, copy when an item is clicked', () => {

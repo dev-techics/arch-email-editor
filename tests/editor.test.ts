@@ -772,18 +772,23 @@ describe('ArchEmailEditor Core Engine', () => {
     const iframe = container.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
     const ifrDoc = iframe.contentDocument!;
 
-    // 1. Single click on paragraph selects the block, but floating toolbar does NOT show
+    // 1. Single click on paragraph selects the block, but floating toolbar does NOT show; overlay tint is visible
     const p = ifrDoc.querySelector('p') as HTMLElement;
     expect(p).toBeTruthy();
     p.click();
 
     const toolbarOnSingleClick = container.querySelector('.arch-rge-text-toolbar');
     expect(toolbarOnSingleClick).toBeNull();
+    const overlay = container.querySelector<HTMLElement>('.arch-selection-overlay');
+    expect(overlay).toBeTruthy();
+    expect(overlay?.style.backgroundColor).not.toBe('transparent');
 
-    // 2. Entering text edit mode displays the floating rich text toolbar and retains the blue/purple selection border
+    // 2. Entering text edit mode displays the floating rich text toolbar and clears the overlay background tint
     canvas.enterTextEditMode(p);
     const toolbarInEditMode = container.querySelector('.arch-rge-text-toolbar');
     expect(toolbarInEditMode).toBeTruthy();
+    const overlayInEditMode = container.querySelector<HTMLElement>('.arch-selection-overlay');
+    expect(overlayInEditMode?.style.backgroundColor).toBe('transparent');
     expect(p.classList.contains('arch-selected-element')).toBe(true);
     expect(p.classList.contains('arch-editing-text')).toBe(true);
 
@@ -818,6 +823,36 @@ describe('ArchEmailEditor Core Engine', () => {
       expect(canvas.isEditingText).toBe(true);
       expect(sel.isCollapsed).toBe(false);
     }
+
+    // 5. Positions toolbar at top-right corner with 8px gap when top has space, and bottom-left with 8px gap when top lacks space
+    const containerEl = canvas.containerElement as HTMLElement;
+    containerEl.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }) as DOMRect;
+    iframe.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }) as DOMRect;
+
+    const moveTarget = (canvas as any).resolveTextMoveTarget(p) as HTMLElement;
+    let targetTop = 120;
+    let targetBottom = 180;
+    moveTarget.getBoundingClientRect = () =>
+      ({ left: 100, right: 700, width: 600, top: targetTop, bottom: targetBottom, height: targetBottom - targetTop }) as DOMRect;
+    // Inner <p> has padding offset inside moveTarget; toolbar must still align to moveTarget's border with exact 8px gap
+    p.getBoundingClientRect = () =>
+      ({ left: 120, right: 680, width: 560, top: targetTop + 20, bottom: targetBottom - 20, height: targetBottom - targetTop - 40 }) as DOMRect;
+
+    canvas.syncHUDPosition();
+    const tb = container.querySelector<HTMLElement>('.arch-rge-text-toolbar')!;
+    expect(tb).toBeTruthy();
+    // Default fallback dimensions in jsdom: width 340, height 60; top-right: top = 120 - 60 - 8 = 52, left = 700 - 340 = 360
+    expect(tb.style.top).toBe('74px');
+    expect(tb.style.left).toBe('120px');
+
+    // Move element near top so top area lacks space (40 - 60 - 8 < 8) -> flips to bottom-left: top = 90 + 8 = 98, left = 100
+    targetTop = 20;
+    targetBottom = 90;
+    canvas.syncHUDPosition();
+    expect(tb.style.top).toBe('76px');
+    expect(tb.style.left).toBe('120px');
 
     editor.destroy();
   });
@@ -1439,5 +1474,40 @@ describe('ArchEmailEditor Core Engine', () => {
 
     darkEditor.destroy();
     darkContainer.remove();
+  });
+
+  it('clicking clear button completely resets canvas and empty HTML directly without confirmation, leaving a completely blank gray canvas', () => {
+    const clearContainer = document.createElement('div');
+    document.body.appendChild(clearContainer);
+
+    const clearEditor = ArchEmailEditor.create(clearContainer);
+    expect(clearEditor.getHTML()).toContain('Welcome to Your Newsletter');
+
+    const clearBtn = clearContainer.querySelector<HTMLButtonElement>('.arch-btn--clear');
+    expect(clearBtn).not.toBeNull();
+    // Direct clear without confirmation popup
+    clearBtn?.click();
+
+    expect(clearEditor.getHTML()).toBe('');
+    expect(clearEditor.getJSON().blocks).toEqual([]);
+    expect(clearEditor.getJSON().rawHtml).toBe('');
+
+    const iframe = clearContainer.querySelector<HTMLIFrameElement>('.arch-canvas-iframe');
+    const ifrDoc = iframe?.contentDocument || iframe?.contentWindow?.document;
+    expect(ifrDoc?.body?.innerHTML).toBe('');
+
+    // Ensure no placeholder text, cards or icons exist in the empty canvas
+    const emptyState = clearContainer.querySelector('.arch-canvas-empty');
+    expect(emptyState).toBeNull();
+    expect(iframe?.style.display).toBe('none');
+
+    // Verify elements can be created after clearing via addBlock
+    clearEditor.addBlock('text');
+    expect(clearEditor.getHTML()).toContain('Add your newsletter copy here');
+    expect(clearEditor.getHTML()).not.toContain('Welcome to Your Newsletter');
+    expect(iframe?.style.display).not.toBe('none');
+
+    clearEditor.destroy();
+    clearContainer.remove();
   });
 });

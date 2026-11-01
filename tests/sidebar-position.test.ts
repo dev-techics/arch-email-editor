@@ -102,23 +102,12 @@ describe('Sidebar Position Configuration & Runtime API', () => {
     expect(toggleBtn?.getAttribute('aria-label')).toBe('Close right sidebar');
   });
 
-  it('switches sidebar position from toolbar buttons and keeps them in sync', () => {
+  it('does not render sidebar position buttons in the header toolbar', () => {
     editor = ArchEmailEditor.create(container, { sidebarPosition: 'right' });
     const leftBtn = container.querySelector<HTMLButtonElement>('.arch-btn--sidebar-left');
     const rightBtn = container.querySelector<HTMLButtonElement>('.arch-btn--sidebar-right');
-    expect(leftBtn).not.toBeNull();
-    expect(rightBtn).not.toBeNull();
-    expect(rightBtn?.classList.contains('is-active')).toBe(true);
-
-    leftBtn!.click();
-    expect(editor.getSidebarPosition()).toBe('left');
-    expect(leftBtn?.classList.contains('is-active')).toBe(true);
-    expect(rightBtn?.classList.contains('is-active')).toBe(false);
-
-    // Programmatic changes keep the toolbar buttons in sync too
-    editor.setSidebarPosition('right');
-    expect(rightBtn?.classList.contains('is-active')).toBe(true);
-    expect(leftBtn?.classList.contains('is-active')).toBe(false);
+    expect(leftBtn).toBeNull();
+    expect(rightBtn).toBeNull();
   });
 
   it('React adapter accepts sidebarPosition prop and exposes getSidebarPosition & setSidebarPosition', () => {
