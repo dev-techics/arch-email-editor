@@ -18,10 +18,13 @@ import {
 export interface RowInspectorEvents {
   onChange: () => void;
   openAssetsPanel?: (onSelect: (url: string) => void) => void;
+  onSelectElementNode?: (el: HTMLElement) => void;
+  onPaddingChange?: (val: number) => void;
 }
 
 export class RowInspector {
   private events: RowInspectorEvents;
+  private activeColIndex: number = 0;
 
   constructor(events: RowInspectorEvents) {
     this.events = events;
@@ -57,7 +60,8 @@ export class RowInspector {
     const bgImgUrl = bgUrlMatch ? bgUrlMatch[1] : (targetEl.getAttribute('background') || '');
 
     // Content area padding
-    const contentPad = parseInt(contentTable.style.padding || '10', 10) || 10;
+    const parsedPad = contentTable.style.padding ? parseInt(contentTable.style.padding, 10) : NaN;
+    const contentPad = !isNaN(parsedPad) ? Math.max(0, parsedPad) : 10;
 
     // Border
     const hasBorder = !!contentTable.style.borderWidth && contentTable.style.borderWidth !== '0px';
@@ -195,6 +199,43 @@ export class RowInspector {
           </button>
         </div>
       </div>
+
+      <!-- Column properties inside Row sidebar -->
+      ${
+        cols.length > 0
+          ? `
+      <div class="arch-rge-row" style="flex-direction: column; align-items: stretch; gap: 10px; min-height: auto; padding: 13px 18px; border-top: 1px solid #e5e7eb;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <label class="arch-rge-label" style="font-weight: 600;">Column properties</label>
+          <button type="button" class="arch-btn arch-btn--sm" id="btn-row-edit-active-col" style="font-size: 11px; padding: 3px 8px; gap: 4px; display: inline-flex; align-items: center;" title="Open full Column Properties">
+            <span>Edit Column</span>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+
+        ${
+          cols.length > 1
+            ? `
+        <div class="arch-segmented-group grp-row-col-tabs" style="width: 100%;">
+          ${cols
+            .map(
+              (_, idx) => `
+            <button type="button" class="arch-segmented-btn ${idx === this.activeColIndex ? 'is-active' : ''}" data-row-col-idx="${idx}" style="flex: 1; padding: 5px 2px; font-size: 11px;">
+              Col ${idx + 1}
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+        `
+            : ''
+        }
+
+        <div id="row-col-customizer-box" style="display: flex; flex-direction: column; gap: 0;"></div>
+      </div>
+      `
+          : ''
+      }
     `;
 
     // Row Background Color
@@ -261,7 +302,13 @@ export class RowInspector {
 
     // Content Area Padding
     bindStepper(container, 'stp-row-pad', (val) => {
-      contentTable.style.padding = `${val}px`;
+      contentTable.style.padding = `${Math.max(0, val)}px`;
+      if (targetEl !== contentTable && targetEl.tagName.toLowerCase() === 'table') {
+        targetEl.style.padding = '';
+      }
+      const padAllInp = document.querySelector<HTMLInputElement>('#stp-pad-all');
+      if (padAllInp) padAllInp.value = String(Math.max(0, val));
+      this.events.onPaddingChange?.(val);
       this.events.onChange();
     });
 
@@ -343,6 +390,203 @@ export class RowInspector {
         container.querySelectorAll('[data-col-preset]').forEach((b) => b.classList.remove('is-active'));
         btn.classList.add('is-active');
         ColumnLayoutAdapter.applyRowPreset(targetEl, preset);
+        this.events.onChange();
+        this.renderSectionElementControls(container, info);
+      });
+    });
+
+    // Column properties inside Row sidebar
+    const customizerBox = container.querySelector<HTMLElement>('#row-col-customizer-box');
+    const updateColumnCustomizer = () => {
+      if (!customizerBox) return;
+      const currentCols = ColumnLayoutAdapter.getColumnsInRow(targetEl);
+      if (currentCols.length === 0) return;
+      if (this.activeColIndex >= currentCols.length) {
+        this.activeColIndex = 0;
+      }
+      const activeCol = currentCols[this.activeColIndex] || currentCols[0];
+      this.renderRowColCustomizer(customizerBox, activeCol);
+    };
+
+    if (customizerBox) {
+      updateColumnCustomizer();
+    }
+
+    container.querySelectorAll<HTMLButtonElement>('[data-row-col-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.getAttribute('data-row-col-idx') || '0', 10);
+        this.activeColIndex = idx;
+        container.querySelectorAll('[data-row-col-idx]').forEach((b) => {
+          b.classList.toggle('is-active', b === btn);
+        });
+        updateColumnCustomizer();
+      });
+    });
+
+    container.querySelector('#btn-row-edit-active-col')?.addEventListener('click', () => {
+      const currentCols = ColumnLayoutAdapter.getColumnsInRow(targetEl);
+      const activeCol = currentCols[this.activeColIndex] || currentCols[0];
+      if (activeCol && this.events.onSelectElementNode) {
+        this.events.onSelectElementNode(activeCol);
+      }
+    });
+  }
+
+  /**
+   * Renders the column properties block inside the Row sidebar for a specific column.
+   */
+  private renderRowColCustomizer(box: HTMLElement, col: HTMLElement): void {
+    const innerBox = col.querySelector<HTMLElement>('.border, .column-content');
+    const targetBox = innerBox || col;
+
+    const colBg = toHexColor(
+      targetBox.style.backgroundColor || col.style.backgroundColor,
+      '#ffffff'
+    );
+
+    const parsedPad = targetBox.style.padding
+      ? parseInt(targetBox.style.padding, 10)
+      : col.style.padding
+      ? parseInt(col.style.padding, 10)
+      : NaN;
+    const colPad = !isNaN(parsedPad) ? Math.max(0, parsedPad) : 0;
+
+    const hasBorder =
+      !!(targetBox.style.borderWidth && targetBox.style.borderWidth !== '0px') ||
+      !!(col.style.borderWidth && col.style.borderWidth !== '0px');
+    const borderStyle = targetBox.style.borderStyle || col.style.borderStyle || 'solid';
+    const borderWidth = parseInt(targetBox.style.borderWidth || col.style.borderWidth, 10) || 1;
+    const borderColor = toHexColor(targetBox.style.borderColor || col.style.borderColor, '#e5e7eb');
+    const borderRadius = parseInt(targetBox.style.borderRadius || col.style.borderRadius, 10) || 0;
+
+    const vAlign = (col.style.verticalAlign || col.getAttribute('valign') || 'top').toLowerCase();
+
+    box.innerHTML = `
+      <div class="arch-rge-row" style="padding: 6px 0;">
+        <label class="arch-rge-label" style="font-size: 11px;">Background</label>
+        ${renderColorPicker('swatch-subcol-bg', 'txt-subcol-bg', colBg)}
+      </div>
+
+      <div class="arch-rge-row" style="padding: 6px 0;">
+        <label class="arch-rge-label" style="font-size: 11px;">Padding</label>
+        ${renderStepper('stp-subcol-pad', colPad, 0, 100, 5)}
+      </div>
+
+      <div class="arch-rge-row" style="padding: 6px 0;">
+        <label class="arch-rge-label" style="font-size: 11px;">Border</label>
+        <label class="arch-toggle-switch">
+          <input type="checkbox" id="chk-subcol-border" ${hasBorder ? 'checked' : ''} />
+          <span class="arch-toggle-slider"></span>
+        </label>
+      </div>
+
+      <div id="subcol-border-box" style="display: ${hasBorder ? 'block' : 'none'};">
+        <div class="arch-rge-row" style="padding: 6px 0;">
+          <label class="arch-rge-label" style="font-size: 11px;">Border style</label>
+          <select class="arch-rge-select" id="sel-subcol-border-style">
+            <option value="solid" ${borderStyle === 'solid' ? 'selected' : ''}>Solid</option>
+            <option value="dashed" ${borderStyle === 'dashed' ? 'selected' : ''}>Dashed</option>
+            <option value="dotted" ${borderStyle === 'dotted' ? 'selected' : ''}>Dotted</option>
+          </select>
+        </div>
+
+        <div class="arch-rge-row" style="padding: 6px 0;">
+          <label class="arch-rge-label" style="font-size: 11px;">Border width</label>
+          ${renderStepper('stp-subcol-border-w', borderWidth, 1, 20, 1)}
+        </div>
+
+        <div class="arch-rge-row" style="padding: 6px 0;">
+          <label class="arch-rge-label" style="font-size: 11px;">Border color</label>
+          ${renderColorPicker('swatch-subcol-border-col', 'txt-subcol-border-col', borderColor)}
+        </div>
+
+        <div class="arch-rge-row" style="padding: 6px 0;">
+          <label class="arch-rge-label" style="font-size: 11px;">Rounded corners</label>
+          ${renderStepper('stp-subcol-radius', borderRadius, 0, 50, 1)}
+        </div>
+      </div>
+
+      <div class="arch-rge-row" style="padding: 6px 0;">
+        <label class="arch-rge-label" style="font-size: 11px;">Vertical align</label>
+        <div class="arch-segmented-group grp-subcol-valign">
+          <button type="button" class="arch-segmented-btn ${vAlign === 'top' ? 'is-active' : ''}" data-subcol-valign="top" style="padding: 4px 8px; font-size: 10px;">Top</button>
+          <button type="button" class="arch-segmented-btn ${vAlign === 'middle' ? 'is-active' : ''}" data-subcol-valign="middle" style="padding: 4px 8px; font-size: 10px;">Mid</button>
+          <button type="button" class="arch-segmented-btn ${vAlign === 'bottom' ? 'is-active' : ''}" data-subcol-valign="bottom" style="padding: 4px 8px; font-size: 10px;">Bot</button>
+        </div>
+      </div>
+    `;
+
+    // Bind Background
+    bindColorPicker(box, 'swatch-subcol-bg', 'txt-subcol-bg', (val, isCommit) => {
+      col.style.backgroundColor = val;
+      if (col.tagName.toLowerCase() === 'td' || col.tagName.toLowerCase() === 'th') {
+        col.setAttribute('bgcolor', val);
+      }
+      if (innerBox && innerBox.style.backgroundColor) {
+        innerBox.style.backgroundColor = val;
+      }
+      if (isCommit !== false) this.events.onChange();
+    });
+
+    // Bind Padding
+    bindStepper(box, 'stp-subcol-pad', (val) => {
+      targetBox.style.padding = `${Math.max(0, val)}px`;
+      if (targetBox !== col) {
+        col.style.padding = '';
+      }
+      this.events.onChange();
+    });
+
+    // Bind Border
+    const chkColBorder = box.querySelector<HTMLInputElement>('#chk-subcol-border');
+    const colBorderBox = box.querySelector<HTMLElement>('#subcol-border-box');
+    const selColBorderStyle = box.querySelector<HTMLSelectElement>('#sel-subcol-border-style');
+
+    const applyColBorder = (shouldCommit = true) => {
+      if (chkColBorder?.checked) {
+        const style = selColBorderStyle?.value || 'solid';
+        const wInp = box.querySelector<HTMLInputElement>('#stp-subcol-border-w');
+        const w = parseInt(wInp?.value || '1', 10) || 1;
+        const colInp = box.querySelector<HTMLInputElement>('#txt-subcol-border-col');
+        const colVal = colInp?.value || '#e5e7eb';
+        targetBox.style.border = `${w}px ${style} ${colVal}`;
+      } else {
+        targetBox.style.border = 'none';
+      }
+      if (shouldCommit) {
+        this.events.onChange();
+      }
+    };
+
+    chkColBorder?.addEventListener('change', () => {
+      if (colBorderBox) colBorderBox.style.display = chkColBorder.checked ? 'block' : 'none';
+      applyColBorder(true);
+    });
+
+    selColBorderStyle?.addEventListener('change', () => {
+      if (chkColBorder?.checked) applyColBorder(true);
+    });
+
+    bindStepper(box, 'stp-subcol-border-w', () => {
+      if (chkColBorder?.checked) applyColBorder(true);
+    });
+
+    bindColorPicker(box, 'swatch-subcol-border-col', 'txt-subcol-border-col', (_val, isCommit) => {
+      if (chkColBorder?.checked) applyColBorder(isCommit !== false);
+    });
+
+    bindStepper(box, 'stp-subcol-radius', (val) => {
+      targetBox.style.borderRadius = `${val}px`;
+      this.events.onChange();
+    });
+
+    // Bind Vertical Align
+    box.querySelectorAll<HTMLButtonElement>('.grp-subcol-valign button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-subcol-valign') || 'top';
+        box.querySelectorAll('.grp-subcol-valign button').forEach((b) => b.classList.toggle('is-active', b === btn));
+        col.style.verticalAlign = val;
+        col.setAttribute('valign', val);
         this.events.onChange();
       });
     });

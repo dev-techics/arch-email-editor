@@ -279,10 +279,16 @@ export interface ToolbarActionsOptions {
   clear?: boolean;
 }
 
+export type AiPromptOption = string | { label: string; prompt?: string };
+
 export interface AiOptions {
   endpoint?: string;
   model?: string;
   apiKey?: string;
+  /** Suggested prompt buttons shown when opening the AI assistant */
+  prompts?: AiPromptOption[];
+  /** Alias for prompts */
+  suggestions?: AiPromptOption[];
 }
 
 export interface EditorOptions {
@@ -302,12 +308,18 @@ export interface EditorOptions {
   editableTemplateName?: boolean;
   /** Callback fired when the template name is changed */
   onTemplateNameChange?: (name: string) => void;
+  /** Callback fired when the responsive viewport mode is changed ('desktop' | 'tablet' | 'mobile') */
+  onViewportChange?: (mode: ViewportMode) => void;
   /** Custom action buttons added to the top-right toolbar actions bar (e.g. Save, Send) */
   customButtons?: ToolbarCustomButton[];
   /** Options to toggle visibility of default action buttons in the top-right toolbar */
   actions?: ToolbarActionsOptions;
   /** AI provider configuration */
   ai?: AiOptions;
+  /** Suggested prompt buttons shown when opening the AI assistant */
+  aiPrompts?: AiPromptOption[];
+  /** Alias for aiPrompts */
+  aiSuggestions?: AiPromptOption[];
   /** Whether browser spellchecking is enabled in editable text elements (default: false) */
   spellcheck?: boolean;
   /** Initial custom dictionary words to accept without flagging */

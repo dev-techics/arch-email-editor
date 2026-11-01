@@ -40,6 +40,15 @@
     const Editor = window.ArchEmailEditor.create ? window.ArchEmailEditor : window.ArchEmailEditor.ArchEmailEditor;
     const editor = Editor.create('#editor-container', {
       spellcheck: true,
+      ai: {
+        // Custom prompt suggestion chips (optional - defaults to 'Summarize this article', 'Rewrite this text', 'Translate', 'Explain')
+        prompts: [
+          'Summarize this article',
+          'Rewrite this text',
+          'Translate',
+          'Explain'
+        ]
+      },
       onChange: (doc) => {
         // Document updated in real-time
       }

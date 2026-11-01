@@ -28,6 +28,7 @@ import { AssetsSidepanel, AssetItem } from './inspector/AssetsSidepanel';
 import { ImageInspector } from './inspector/ImageInspector';
 import { DocumentInspector } from './inspector/DocumentInspector';
 import { RowInspector } from './inspector/RowInspector';
+import { ColumnInspector } from './inspector/ColumnInspector';
 import { ComponentSidepanel } from './inspector/ComponentSidepanel';
 
 export interface InspectorEvents {
@@ -55,6 +56,7 @@ export class Inspector {
   private imageInspector: ImageInspector;
   private documentInspector: DocumentInspector;
   private rowInspector: RowInspector;
+  private columnInspector: ColumnInspector;
   private assetsPanel: AssetsSidepanel;
   private componentPanel: ComponentSidepanel;
   private currentElementInfo: SelectedElementInfo | null = null;
@@ -81,7 +83,21 @@ export class Inspector {
     this.componentPanel = new ComponentSidepanel({ container: this.element });
     this.rowInspector = new RowInspector({
       onChange: () => this.events.onChange(),
-      openAssetsPanel: (onSelect) => this.openAssetsPanel(onSelect)
+      openAssetsPanel: (onSelect) => this.openAssetsPanel(onSelect),
+      onSelectElementNode: (node) => this.events.onSelectElementNode?.(node),
+      onPaddingChange: (val) => {
+        const padAll = this.element.querySelector<HTMLInputElement>('#stp-pad-all');
+        if (padAll) padAll.value = String(val);
+      }
+    });
+    this.columnInspector = new ColumnInspector({
+      onChange: () => this.events.onChange(),
+      onSelectParent: () => this.events.onSelectParent?.(),
+      onSelectElementNode: (node) => this.events.onSelectElementNode?.(node),
+      onPaddingChange: (val) => {
+        const padAll = this.element.querySelector<HTMLInputElement>('#stp-pad-all');
+        if (padAll) padAll.value = String(val);
+      }
     });
   }
 
@@ -118,33 +134,105 @@ export class Inspector {
     }
   }
 
+  private hasInlinePadding(el?: HTMLElement | null): boolean {
+    if (!el || !el.style) return false;
+    return Boolean(
+      (el.style.padding && el.style.padding.trim() !== '') ||
+      (el.style.paddingTop && el.style.paddingTop.trim() !== '') ||
+      (el.style.paddingRight && el.style.paddingRight.trim() !== '') ||
+      (el.style.paddingBottom && el.style.paddingBottom.trim() !== '') ||
+      (el.style.paddingLeft && el.style.paddingLeft.trim() !== '')
+    );
+  }
+
   /**
-   * Resolves the actual DOM container holding padding for an email element.
-   * For table-based blocks (Image, Button, Text, etc.), resolves to `<td class="pad">` or inner `<td>`.
-   * For rows, resolves to `.row-content`. For columns/divs, resolves to the unit itself.
+   * Smartly resolves the actual DOM container holding padding for an email element.
+   * Handles multi-element hierarchy, conflicting padding, and edge cases:
+   * 1. Rows: always targets .row-content table/cell (tables ignore CSS padding in email).
+   * 2. Columns: targets inner .border or .column-content if it has padding, otherwise td.column.
+   * 3. Images: img cannot hold padding in email; targets enclosing td.pad, .alignment, or td.
+   * 4. Table / TR / TBODY: cannot hold CSS padding in email; targets cell or wrapper.
+   * 5. Leaf elements with direct inline padding: if the clicked element (p, h1-h6, div, td, a) has explicit
+   *    inline padding, targets that element directly.
+   * 6. Nested hierarchy: climbs from clicked element to unit to find the nearest ancestor with explicit padding.
+   * 7. Standard email blocks: defaults to canonical <td class="pad"> or inner <td>.
    */
   private resolvePaddingTarget(unit: HTMLElement, element?: HTMLElement, isRow = false, isCol = false): HTMLElement {
     if (isRow) {
       return unit.querySelector<HTMLElement>('.row-content') || unit;
     }
     if (isCol) {
-      return unit;
+      const innerBorder = unit.querySelector<HTMLElement>('.border, .column-content');
+      if (innerBorder && this.hasInlinePadding(innerBorder)) {
+        return innerBorder;
+      }
+      if (this.hasInlinePadding(unit)) {
+        return unit;
+      }
+      return innerBorder || unit;
     }
-    let blockPadCell: HTMLElement | null = null;
+
     if (element) {
-      if (element.classList.contains('pad') && element.tagName.toLowerCase() === 'td') {
-        blockPadCell = element;
-      } else {
-        blockPadCell = element.closest<HTMLElement>('td.pad');
+      const tag = element.tagName.toLowerCase();
+
+      // Case: direct td.pad
+      if (element.classList.contains('pad') && tag === 'td') {
+        return element;
+      }
+
+      // Case: elements that cannot hold padding in email (img, table, tr, tbody, colgroup)
+      if (tag === 'img') {
+        const padCell = element.closest<HTMLElement>('td.pad') ||
+          unit.querySelector<HTMLElement>(':scope > tbody > tr > td.pad, :scope > tr > td.pad, td.pad') ||
+          element.closest<HTMLElement>('.alignment') ||
+          unit.querySelector<HTMLElement>('td') ||
+          unit;
+        return padCell;
+      }
+
+      if (tag === 'table' || tag === 'tr' || tag === 'tbody') {
+        const cell = unit.querySelector<HTMLElement>(':scope > tbody > tr > td.pad, :scope > tr > td.pad, td.pad, td');
+        return cell || unit;
+      }
+
+      // Case: clicked element itself has explicit inline padding (e.g. <p style="padding: 10px;">, <div style="padding: 15px;">)
+      if (this.hasInlinePadding(element)) {
+        return element;
+      }
+
+      // Case: check if an intermediate ancestor between element and unit has explicit padding
+      let curr = element.parentElement;
+      while (curr && curr !== unit && curr !== unit.parentElement) {
+        const cTag = curr.tagName.toLowerCase();
+        if (cTag !== 'table' && cTag !== 'tr' && cTag !== 'tbody') {
+          if (curr.classList.contains('pad') && cTag === 'td') {
+            return curr;
+          }
+          if (this.hasInlinePadding(curr)) {
+            return curr;
+          }
+        }
+        curr = curr.parentElement;
+      }
+
+      // Check if element has an enclosing td.pad
+      const enclosingPad = element.closest<HTMLElement>('td.pad');
+      if (enclosingPad) {
+        return enclosingPad;
       }
     }
-    if (!blockPadCell && unit) {
-      blockPadCell = unit.querySelector<HTMLElement>(':scope > tbody > tr > td.pad, :scope > tr > td.pad, td.pad');
-      if (!blockPadCell && unit.tagName.toLowerCase() === 'table') {
-        blockPadCell = unit.querySelector<HTMLElement>(':scope > tbody > tr > td, :scope > tr > td, td');
+
+    // Fallback on unit: check for td.pad or inner td
+    if (unit) {
+      const blockPadCell = unit.querySelector<HTMLElement>(':scope > tbody > tr > td.pad, :scope > tr > td.pad, td.pad');
+      if (blockPadCell) return blockPadCell;
+      if (unit.tagName.toLowerCase() === 'table') {
+        const firstTd = unit.querySelector<HTMLElement>(':scope > tbody > tr > td, :scope > tr > td, td');
+        if (firstTd) return firstTd;
       }
     }
-    return blockPadCell || unit || element;
+
+    return element || unit;
   }
 
   /**
@@ -190,7 +278,8 @@ export class Inspector {
       }
     }
 
-    const defaultVal = isRow ? 0 : 20;
+    const hasAnyExplicit = top !== null || right !== null || bottom !== null || left !== null;
+    const defaultVal = hasAnyExplicit ? 0 : (isRow ? 0 : 20);
     const finalTop = top !== null ? top : defaultVal;
     const finalRight = right !== null ? right : defaultVal;
     const finalBottom = bottom !== null ? bottom : defaultVal;
@@ -200,6 +289,96 @@ export class Inspector {
       : finalTop;
 
     return { top: finalTop, right: finalRight, bottom: finalBottom, left: finalLeft, all };
+  }
+
+  /**
+   * Applies padding values cleanly while handling multiple elements and clearing conflicting double-padding.
+   */
+  private applyPadding(
+    side: 'all' | 'top' | 'right' | 'bottom' | 'left',
+    val: number,
+    padTarget: HTMLElement,
+    targetUnit: HTMLElement,
+    clickedEl?: HTMLElement,
+    isRow = false
+  ): void {
+    const cleanVal = Math.max(0, val);
+    const px = `${cleanVal}px`;
+
+    if (side === 'all') {
+      padTarget.style.padding = px;
+
+      // Update multi-side inputs in DOM
+      const topInp = this.element.querySelector<HTMLInputElement>('#stp-pad-top');
+      const rightInp = this.element.querySelector<HTMLInputElement>('#stp-pad-right');
+      const bottomInp = this.element.querySelector<HTMLInputElement>('#stp-pad-bottom');
+      const leftInp = this.element.querySelector<HTMLInputElement>('#stp-pad-left');
+      if (topInp) topInp.value = String(cleanVal);
+      if (rightInp) rightInp.value = String(cleanVal);
+      if (bottomInp) bottomInp.value = String(cleanVal);
+      if (leftInp) leftInp.value = String(cleanVal);
+
+      // Sync row & col specific steppers if present in DOM
+      const rowPadInp = this.element.querySelector<HTMLInputElement>('#stp-row-pad');
+      if (rowPadInp) rowPadInp.value = String(cleanVal);
+      const colPadInp = this.element.querySelector<HTMLInputElement>('#stp-col-pad');
+      if (colPadInp) colPadInp.value = String(cleanVal);
+    } else {
+      if (side === 'top') padTarget.style.paddingTop = px;
+      if (side === 'right') padTarget.style.paddingRight = px;
+      if (side === 'bottom') padTarget.style.paddingBottom = px;
+      if (side === 'left') padTarget.style.paddingLeft = px;
+
+      // Update single input in DOM to reflect effective value
+      const box = this.getPaddingBox(padTarget, isRow);
+      const allInp = this.element.querySelector<HTMLInputElement>('#stp-pad-all');
+      if (allInp) allInp.value = String(box.all);
+    }
+
+    // Clean redundant/ignored padding on table wrappers (Outlook/Gmail ignore table padding)
+    if (targetUnit !== padTarget && (targetUnit.tagName.toLowerCase() === 'table' || targetUnit.tagName.toLowerCase() === 'tr')) {
+      targetUnit.style.padding = '';
+      targetUnit.style.paddingTop = '';
+      targetUnit.style.paddingRight = '';
+      targetUnit.style.paddingBottom = '';
+      targetUnit.style.paddingLeft = '';
+    }
+
+    // Clear conflicting double-padding across the element hierarchy:
+    // If padTarget is a wrapper (td.pad, div.border, etc.) and clickedEl is an inner child (p, h1, div):
+    if (clickedEl && clickedEl !== padTarget && padTarget.contains(clickedEl)) {
+      const cTag = clickedEl.tagName.toLowerCase();
+      if (cTag !== 'a' && this.hasInlinePadding(clickedEl)) {
+        clickedEl.style.padding = '';
+        clickedEl.style.paddingTop = '';
+        clickedEl.style.paddingRight = '';
+        clickedEl.style.paddingBottom = '';
+        clickedEl.style.paddingLeft = '';
+      }
+      padTarget.querySelectorAll<HTMLElement>('div, p, h1, h2, h3, h4, h5, h6').forEach((descendant) => {
+        if (descendant !== padTarget && descendant.tagName.toLowerCase() !== 'a' && this.hasInlinePadding(descendant)) {
+          descendant.style.padding = '';
+          descendant.style.paddingTop = '';
+          descendant.style.paddingRight = '';
+          descendant.style.paddingBottom = '';
+          descendant.style.paddingLeft = '';
+        }
+      });
+    }
+
+    // If padTarget is the inner child and its enclosing wrapper (td.pad, div.border) also had padding:
+    if (clickedEl && clickedEl === padTarget) {
+      const enclosingPad = clickedEl.parentElement?.closest<HTMLElement>('td.pad, .border, .row-content');
+      if (enclosingPad && enclosingPad !== clickedEl && this.hasInlinePadding(enclosingPad)) {
+        enclosingPad.style.padding = '';
+        enclosingPad.style.paddingTop = '';
+        enclosingPad.style.paddingRight = '';
+        enclosingPad.style.paddingBottom = '';
+        enclosingPad.style.paddingLeft = '';
+      }
+    }
+
+    this.events.onChange();
   }
 
   /**
@@ -372,39 +551,19 @@ export class Inspector {
     });
 
     this.bindStepper(this.element, 'stp-pad-all', (val) => {
-      padTarget.style.padding = `${val}px`;
-      if (targetUnit !== padTarget && targetUnit.tagName.toLowerCase() === 'table') {
-        targetUnit.style.padding = '';
-      }
-      this.events.onChange();
+      this.applyPadding('all', val, padTarget, targetUnit, info.element, isRow);
     });
     this.bindStepper(this.element, 'stp-pad-top', (val) => {
-      padTarget.style.paddingTop = `${val}px`;
-      if (targetUnit !== padTarget && targetUnit.tagName.toLowerCase() === 'table') {
-        targetUnit.style.padding = '';
-      }
-      this.events.onChange();
+      this.applyPadding('top', val, padTarget, targetUnit, info.element, isRow);
     });
     this.bindStepper(this.element, 'stp-pad-right', (val) => {
-      padTarget.style.paddingRight = `${val}px`;
-      if (targetUnit !== padTarget && targetUnit.tagName.toLowerCase() === 'table') {
-        targetUnit.style.padding = '';
-      }
-      this.events.onChange();
+      this.applyPadding('right', val, padTarget, targetUnit, info.element, isRow);
     });
     this.bindStepper(this.element, 'stp-pad-bottom', (val) => {
-      padTarget.style.paddingBottom = `${val}px`;
-      if (targetUnit !== padTarget && targetUnit.tagName.toLowerCase() === 'table') {
-        targetUnit.style.padding = '';
-      }
-      this.events.onChange();
+      this.applyPadding('bottom', val, padTarget, targetUnit, info.element, isRow);
     });
     this.bindStepper(this.element, 'stp-pad-left', (val) => {
-      padTarget.style.paddingLeft = `${val}px`;
-      if (targetUnit !== padTarget && targetUnit.tagName.toLowerCase() === 'table') {
-        targetUnit.style.padding = '';
-      }
-      this.events.onChange();
+      this.applyPadding('left', val, padTarget, targetUnit, info.element, isRow);
     });
 
     // Accordion toggle
@@ -476,6 +635,11 @@ export class Inspector {
       case 'gif':
         this.renderStickerGifElementControls(fieldsContainer, info, true);
         break;
+      case 'column':
+        this.columnInspector.renderColumnControls(fieldsContainer, info);
+        break;
+      case 'row':
+      case 'section':
       default:
         this.renderSectionElementControls(fieldsContainer, info);
         break;
@@ -521,7 +685,18 @@ export class Inspector {
     const tag = (headingEl.tagName || 'H1').toUpperCase();
     const currentTag = /^H[1-4]$/.test(tag) ? tag : 'H1';
     const currentFont = headingEl.style.fontFamily || 'Global font';
-    const currentWeight = headingEl.style.fontWeight || 'bold';
+    const rawHeadWeight =
+      headingEl.style.fontWeight ||
+      headingEl.querySelector<HTMLElement>('span, b, strong')?.style.fontWeight ||
+      (headingEl.ownerDocument?.defaultView?.getComputedStyle(headingEl).fontWeight) ||
+      'bold';
+    const currentWeight = (() => {
+      const w = String(rawHeadWeight).trim().toLowerCase();
+      if (w === '300' || w === '100' || w === '200' || w === 'lighter') return '300';
+      if (w === '600') return '600';
+      if (w === 'normal' || w === '400' || w === '500') return 'normal';
+      return 'bold';
+    })();
     const currentSize = parseInt(headingEl.style.fontSize || '32', 10) || 32;
     const currentColor = toHexColor(headingEl.style.color || info.color, '#111827');
     const currentAlign = headingEl.style.textAlign || info.textAlign || 'left';
@@ -557,9 +732,9 @@ export class Inspector {
       <div class="arch-rge-row">
         <label class="arch-rge-label">Font weight</label>
         <select class="arch-rge-select" id="sel-head-weight">
-          <option value="bold" ${currentWeight === 'bold' || currentWeight === '700' ? 'selected' : ''}>Bold</option>
+          <option value="bold" ${currentWeight === 'bold' ? 'selected' : ''}>Bold</option>
           <option value="600" ${currentWeight === '600' ? 'selected' : ''}>Semi Bold</option>
-          <option value="normal" ${currentWeight === 'normal' || currentWeight === '400' ? 'selected' : ''}>Regular</option>
+          <option value="normal" ${currentWeight === 'normal' ? 'selected' : ''}>Regular</option>
           <option value="300" ${currentWeight === '300' ? 'selected' : ''}>Light</option>
         </select>
       </div>
@@ -632,7 +807,11 @@ export class Inspector {
 
     const weightSel = container.querySelector<HTMLSelectElement>('#sel-head-weight')!;
     weightSel.addEventListener('change', () => {
-      headingEl.style.fontWeight = weightSel.value;
+      const val = weightSel.value;
+      headingEl.style.fontWeight = val;
+      headingEl.querySelectorAll<HTMLElement>('span, b, strong, font').forEach((child) => {
+        child.style.fontWeight = val;
+      });
       this.events.onChange();
     });
 
@@ -680,15 +859,46 @@ export class Inspector {
 
   private renderTextElementControls(container: HTMLElement, info: SelectedElementInfo): void {
     const activeNode = info.element;
-    const currentFont = activeNode.style.fontFamily || 'Global font';
-    const currentWeight = activeNode.style.fontWeight || 'normal';
-    const currentSize = parseInt(activeNode.style.fontSize || info.fontSize || '16', 10) || 16;
-    const currentColor = toHexColor(activeNode.style.color || info.color, '#101112');
-    const currentAlign = activeNode.style.textAlign || info.textAlign || 'left';
-    const currentLineHeight = activeNode.style.lineHeight || '1.2';
-    const currentSpacing = parseInt(activeNode.style.letterSpacing || '0', 10) || 0;
-    const currentParaSpacing = parseInt(activeNode.style.marginBottom || '16', 10) || 16;
-    const currentDirection = activeNode.style.direction || 'ltr';
+    const hostEl = TextAdapter.getTextHost(activeNode, info.unit);
+    const currentFont = activeNode.style.fontFamily || hostEl?.style.fontFamily || 'Global font';
+
+    const rawWeight =
+      activeNode.style.fontWeight ||
+      hostEl?.style.fontWeight ||
+      activeNode.querySelector<HTMLElement>('p, span, b, strong')?.style.fontWeight ||
+      (activeNode.ownerDocument?.defaultView?.getComputedStyle(hostEl || activeNode).fontWeight) ||
+      'normal';
+
+    const currentWeight = (() => {
+      const w = String(rawWeight).trim().toLowerCase();
+      if (w === '300' || w === '100' || w === '200' || w === 'lighter') return '300';
+      if (w === '600') return '600';
+      if (w === '700' || w === 'bold' || w === '800' || w === '900' || w === 'bolder') return 'bold';
+      return 'normal';
+    })();
+
+    const currentSize = parseInt(activeNode.style.fontSize || hostEl?.style.fontSize || info.fontSize || '16', 10) || 16;
+    const currentColor = toHexColor(activeNode.style.color || hostEl?.style.color || info.color, '#101112');
+    const currentAlign = activeNode.style.textAlign || hostEl?.style.textAlign || info.textAlign || 'left';
+    const currentLineHeight = activeNode.style.lineHeight || hostEl?.style.lineHeight || '1.2';
+    const currentSpacing = parseInt(activeNode.style.letterSpacing || hostEl?.style.letterSpacing || '0', 10) || 0;
+
+    const targetP = activeNode.tagName.toLowerCase() === 'p'
+      ? activeNode
+      : (activeNode.querySelector('p') || (hostEl?.tagName.toLowerCase() === 'p' ? hostEl : hostEl?.querySelector('p')));
+
+    let rawMb = '';
+    if (targetP && targetP.style.marginBottom) {
+      rawMb = targetP.style.marginBottom;
+    } else if (activeNode.style.marginBottom) {
+      rawMb = activeNode.style.marginBottom;
+    } else if (hostEl && hostEl.style.marginBottom) {
+      rawMb = hostEl.style.marginBottom;
+    }
+
+    const parsedMb = rawMb !== '' ? parseInt(rawMb, 10) : NaN;
+    const currentParaSpacing = !isNaN(parsedMb) ? Math.max(0, parsedMb) : 0;
+    const currentDirection = activeNode.style.direction || hostEl?.style.direction || 'ltr';
 
     container.innerHTML = `
       <textarea id="inp-text-copy" style="display: none;"></textarea>
@@ -711,9 +921,9 @@ export class Inspector {
       <div class="arch-rge-row">
         <label class="arch-rge-label">Font weight</label>
         <select class="arch-rge-select" id="sel-text-weight">
-          <option value="normal" ${currentWeight === 'normal' || currentWeight === '400' ? 'selected' : ''}>Regular</option>
+          <option value="normal" ${currentWeight === 'normal' ? 'selected' : ''}>Regular</option>
           <option value="600" ${currentWeight === '600' ? 'selected' : ''}>Semi Bold</option>
-          <option value="bold" ${currentWeight === 'bold' || currentWeight === '700' ? 'selected' : ''}>Bold</option>
+          <option value="bold" ${currentWeight === 'bold' ? 'selected' : ''}>Bold</option>
           <option value="300" ${currentWeight === '300' ? 'selected' : ''}>Light</option>
         </select>
       </div>
@@ -740,7 +950,7 @@ export class Inspector {
 
       <div class="arch-rge-row">
         <label class="arch-rge-label">Paragraph spacing</label>
-        ${this.renderStepper('stp-text-para-spacing', currentParaSpacing, 0, 60, 2)}
+        ${this.renderStepper('stp-text-para-spacing', currentParaSpacing, 0, 100, 2)}
       </div>
 
       <div class="arch-rge-row">
@@ -791,7 +1001,20 @@ export class Inspector {
 
     const weightSel = container.querySelector<HTMLSelectElement>('#sel-text-weight')!;
     weightSel.addEventListener('change', () => {
-      activeNode.style.fontWeight = weightSel.value;
+      const val = weightSel.value;
+      activeNode.style.fontWeight = val;
+      if (hostEl && hostEl !== activeNode) {
+        hostEl.style.fontWeight = val;
+      }
+      const scopes = [activeNode, ...(hostEl && hostEl !== activeNode ? [hostEl] : [])];
+      scopes.forEach((scope) => {
+        scope.querySelectorAll<HTMLElement>('p, span, div, a, font').forEach((el) => {
+          el.style.fontWeight = val;
+        });
+        scope.querySelectorAll<HTMLElement>('b, strong').forEach((bEl) => {
+          bEl.style.fontWeight = val;
+        });
+      });
       this.events.onChange();
     });
 
@@ -816,7 +1039,15 @@ export class Inspector {
     });
 
     this.bindStepper(container, 'stp-text-para-spacing', (val) => {
-      activeNode.style.marginBottom = `${val}px`;
+      const spacing = Math.max(0, val);
+      activeNode.style.marginBottom = `${spacing}px`;
+      if (hostEl && hostEl !== activeNode) {
+        hostEl.style.marginBottom = `${spacing}px`;
+      }
+      const containerScope = info.unit || activeNode;
+      containerScope.querySelectorAll<HTMLElement>('p').forEach((p) => {
+        p.style.marginBottom = `${spacing}px`;
+      });
       this.events.onChange();
     });
 
@@ -912,6 +1143,15 @@ export class Inspector {
     const fontSize = parseInt(activeNode.style.fontSize || info.fontSize || '16', 10) || 16;
     const borderRadius = parseInt(ButtonAdapter.getBorderRadius(info.element, info.unit) || '4', 10) || 4;
     const align = ButtonAdapter.getAlignment(info.element, info.unit) || 'center';
+    const anchorEl = info.element.tagName.toLowerCase() === 'a' ? info.element : info.unit?.querySelector('a') || info.element;
+    const rawBtnWeight = anchorEl.style.fontWeight || (anchorEl.ownerDocument?.defaultView?.getComputedStyle(anchorEl).fontWeight) || '600';
+    const currentBtnWeight = (() => {
+      const w = String(rawBtnWeight).trim().toLowerCase();
+      if (w === '300' || w === '100' || w === '200' || w === 'lighter') return '300';
+      if (w === 'normal' || w === '400' || w === '500') return 'normal';
+      if (w === 'bold' || w === '700' || w === '800' || w === '900') return 'bold';
+      return '600';
+    })();
 
     container.innerHTML = `
       <div class="arch-sub-heading">ACTION</div>
@@ -955,10 +1195,10 @@ export class Inspector {
       <div class="arch-rge-row">
         <label class="arch-rge-label">Font weight</label>
         <select class="arch-rge-select" id="sel-btn-weight">
-          <option value="normal" selected>Regular</option>
-          <option value="600">Semi Bold</option>
-          <option value="bold">Bold</option>
-          <option value="300">Light</option>
+          <option value="600" ${currentBtnWeight === '600' ? 'selected' : ''}>Semi Bold</option>
+          <option value="bold" ${currentBtnWeight === 'bold' ? 'selected' : ''}>Bold</option>
+          <option value="normal" ${currentBtnWeight === 'normal' ? 'selected' : ''}>Regular</option>
+          <option value="300" ${currentBtnWeight === '300' ? 'selected' : ''}>Light</option>
         </select>
       </div>
 
@@ -1022,6 +1262,14 @@ export class Inspector {
 
     this.bindAlignment(container, 'grp-btn-align', (val) => {
       ButtonAdapter.setAlignment(info.element, val as any, info.unit);
+      this.events.onChange();
+    });
+
+    const btnWeightSel = container.querySelector<HTMLSelectElement>('#sel-btn-weight');
+    btnWeightSel?.addEventListener('change', () => {
+      const val = btnWeightSel.value;
+      anchorEl.style.fontWeight = val;
+      info.element.style.fontWeight = val;
       this.events.onChange();
     });
   }

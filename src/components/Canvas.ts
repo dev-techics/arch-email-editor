@@ -69,6 +69,7 @@ import {
 import { validateEmailStructure } from '../engine/history';
 import { CanvasCodeEditor } from './CanvasCodeEditor';
 import { highlightSpellingErrors, clearSpellingHighlights, findSpellingErrorAt, addWordToWorkspace, ignoreSpellingWord } from '../engine/spellcheck';
+import { SPECIAL_CHARACTERS, SPECIAL_CHAR_CATEGORIES } from './specialCharacters';
 
 export interface CanvasEvents {
   onSelectBlock: (id: string | null) => void;
@@ -112,6 +113,8 @@ export class Canvas {
   private overlayLayer: HTMLElement;
   private floatingToolbar: HTMLElement | null = null;
   private spellcheckPopover: HTMLElement | null = null;
+  private linkPopover: HTMLElement | null = null;
+  private activeLinkAnchor: HTMLAnchorElement | null = null;
   private codeEditor: CanvasCodeEditor | null = null;
   private codeEditorHost: HTMLElement | null = null;
   private bottomActions: HTMLElement | null = null;
@@ -530,11 +533,336 @@ private zoomLevel: number = 1;
     }
   }
 
-    public showSpellcheckPopover(
+  public hideLinkPopover(): void {
+    if (this.linkPopover) {
+      this.linkPopover.remove();
+      this.linkPopover = null;
+    }
+    this.activeLinkAnchor = null;
+  }
+
+  private repositionLinkPopover(anchorOrNode: Element): void {
+    if (!this.linkPopover) return;
+    const rect = anchorOrNode.getBoundingClientRect();
+    const iframeRect = this.iframe.getBoundingClientRect();
+    const containerRect = this.containerElement.getBoundingClientRect();
+    const zoom = this.zoomLevel || 1;
+
+    const textLeft = iframeRect.left - containerRect.left + (rect.left * zoom);
+    const textBottom = iframeRect.top - containerRect.top + (rect.bottom * zoom) + 6;
+    const popoverWidth = 275;
+    const popoverHeight = 36;
+    const maxLeft = Math.max(8, containerRect.width - popoverWidth - 8);
+    const leftPos = Math.round(Math.max(8, Math.min(maxLeft, textLeft)));
+
+    let topPos = Math.round(textBottom);
+    if (topPos + popoverHeight > containerRect.height - 8) {
+      const textTop = iframeRect.top - containerRect.top + (rect.top * zoom);
+      if (textTop - popoverHeight - 6 >= 8) {
+        topPos = Math.round(textTop - popoverHeight - 6);
+      } else {
+        topPos = Math.max(8, containerRect.height - popoverHeight - 8);
+      }
+    }
+
+    this.linkPopover.style.top = `${topPos}px`;
+    this.linkPopover.style.left = `${leftPos}px`;
+  }
+
+  public showLinkPopover(targetAnchorOrRange?: Element | Range | null): void {
+    this.hideLinkPopover();
+    this.hideSpellcheckPopover();
+
+    const ifrDoc = this.iframe.contentDocument;
+    if (!ifrDoc) return;
+
+    let anchor: HTMLAnchorElement | null = null;
+    let range: Range | null = null;
+
+    if (targetAnchorOrRange) {
+      if (typeof (targetAnchorOrRange as any).getBoundingClientRect === 'function' && 'startContainer' in targetAnchorOrRange) {
+        range = targetAnchorOrRange as Range;
+      } else if (targetAnchorOrRange && 'closest' in targetAnchorOrRange) {
+        anchor = (targetAnchorOrRange.closest ? targetAnchorOrRange.closest('a') : null) as HTMLAnchorElement | null;
+      }
+    }
+
+    if (!anchor && !range) {
+      const sel = ifrDoc.getSelection();
+      if (sel && sel.anchorNode) {
+        anchor = ((sel.anchorNode.nodeType === Node.ELEMENT_NODE
+          ? (sel.anchorNode as HTMLElement)
+          : sel.anchorNode.parentElement)?.closest('a')) as HTMLAnchorElement | null;
+      }
+      if (!anchor && sel && sel.rangeCount > 0) {
+        range = sel.getRangeAt(0);
+      }
+    }
+
+    this.activeLinkAnchor = anchor;
+
+    let currentHref = '';
+    if (anchor) {
+      currentHref = anchor.getAttribute('href') || '';
+    }
+
+    let rect: DOMRect | { left: number; right: number; top: number; bottom: number; width: number; height: number };
+    try {
+      if (anchor) {
+        rect = anchor.getBoundingClientRect();
+      } else if (range && typeof range.getBoundingClientRect === 'function') {
+        const r = range.getBoundingClientRect();
+        if (r && (r.width > 0 || r.height > 0)) {
+          rect = r;
+        } else {
+          rect = (this.selectedElement || this.activeMoveableUnit)?.getBoundingClientRect?.() || { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+        }
+      } else {
+        rect = (this.selectedElement || this.activeMoveableUnit)?.getBoundingClientRect?.() || { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+      }
+    } catch {
+      rect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    }
+
+    const iframeRect = this.iframe.getBoundingClientRect();
+    const containerRect = this.containerElement.getBoundingClientRect();
+    const zoom = this.zoomLevel || 1;
+
+    const popover = document.createElement('div');
+    popover.className = 'arch-link-popover';
+
+    const textLeft = iframeRect.left - containerRect.left + (rect.left * zoom);
+    const textBottom = iframeRect.top - containerRect.top + (rect.bottom * zoom) + 6;
+    const popoverWidth = 275;
+    const popoverHeight = 36;
+    const maxLeft = Math.max(8, containerRect.width - popoverWidth - 8);
+    const leftPos = Math.round(Math.max(8, Math.min(maxLeft, textLeft)));
+
+    let topPos = Math.round(textBottom);
+    if (topPos + popoverHeight > containerRect.height - 8) {
+      const textTop = iframeRect.top - containerRect.top + (rect.top * zoom);
+      if (textTop - popoverHeight - 6 >= 8) {
+        topPos = Math.round(textTop - popoverHeight - 6);
+      } else {
+        topPos = Math.max(8, containerRect.height - popoverHeight - 8);
+      }
+    }
+
+    popover.style.top = `${topPos}px`;
+    popover.style.left = `${leftPos}px`;
+    popover.innerHTML = `
+      <span class="arch-link-globe-icon" title="Link destination">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="2" y1="12" x2="22" y2="12"/>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+        </svg>
+      </span>
+      <input type="text" class="arch-link-input" placeholder="https://example.com/" value="${currentHref || 'https://'}" spellcheck="false" autocomplete="off" />
+      <button type="button" class="arch-link-action-btn arch-link-action-btn--apply" title="Apply Link">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+      </button>
+      <div class="arch-link-more-wrap">
+        <button type="button" class="arch-link-action-btn arch-link-action-btn--more" title="More options" aria-haspopup="true" aria-expanded="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <circle cx="12" cy="12" r="1.5"/>
+            <circle cx="19" cy="12" r="1.5"/>
+            <circle cx="5" cy="12" r="1.5"/>
+          </svg>
+        </button>
+        <div class="arch-link-more-dropdown" style="display: none;">
+          <button type="button" class="arch-link-dropdown-item arch-link-action-btn--copy" title="Copy URL">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+            </svg>
+            <span>Copy link</span>
+          </button>
+          <button type="button" class="arch-link-dropdown-item arch-link-action-btn--open" title="Open Link in New Tab">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+              <polyline points="15 3 21 3 21 9"/>
+              <line x1="10" y1="14" x2="21" y2="3"/>
+            </svg>
+            <span>Open in new tab</span>
+          </button>
+          <button type="button" class="arch-link-dropdown-item arch-link-action-btn--unlink" title="Remove Link">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 17H7A5 5 0 0 1 7 7h2"/>
+              <path d="M15 7h2a5 5 0 1 1 0 10h-2"/>
+              <line x1="2" x2="22" y1="2" y2="22"/>
+            </svg>
+            <span>Remove link</span>
+          </button>
+          <div class="arch-link-dropdown-divider"></div>
+          <button type="button" class="arch-link-dropdown-item arch-link-action-btn--close" title="Close">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+            <span>Close</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    const input = popover.querySelector<HTMLInputElement>('.arch-link-input')!;
+    const applyBtn = popover.querySelector<HTMLButtonElement>('.arch-link-action-btn--apply')!;
+    const moreBtn = popover.querySelector<HTMLButtonElement>('.arch-link-action-btn--more')!;
+    const moreDropdown = popover.querySelector<HTMLElement>('.arch-link-more-dropdown')!;
+    const copyBtn = popover.querySelector<HTMLButtonElement>('.arch-link-action-btn--copy')!;
+    const openBtn = popover.querySelector<HTMLButtonElement>('.arch-link-action-btn--open')!;
+    const unlinkBtn = popover.querySelector<HTMLButtonElement>('.arch-link-action-btn--unlink')!;
+    const closeBtn = popover.querySelector<HTMLButtonElement>('.arch-link-action-btn--close')!;
+
+    moreBtn?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const isVisible = moreDropdown?.style.display !== 'none';
+      if (moreDropdown) {
+        moreDropdown.style.display = isVisible ? 'none' : 'flex';
+      }
+      moreBtn.classList.toggle('is-active', !isVisible);
+      moreBtn.setAttribute('aria-expanded', String(!isVisible));
+    });
+
+    moreDropdown?.addEventListener('mousedown', (ev) => ev.stopPropagation());
+    moreDropdown?.addEventListener('click', (ev) => ev.stopPropagation());
+
+    const doApply = () => {
+      const rawUrl = input.value.trim();
+      if (rawUrl && rawUrl !== 'https://') {
+        let finalUrl = rawUrl;
+        if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(finalUrl)) {
+          finalUrl = 'https://' + finalUrl;
+        }
+        if (anchor) {
+          anchor.setAttribute('href', finalUrl);
+          this.onStructureChanged();
+        } else {
+          const editableHost = this.selectedElement?.closest('[contenteditable="true"]') as HTMLElement | null;
+          if (editableHost) editableHost.focus();
+          if (range) {
+            try {
+              const sel = ifrDoc.getSelection();
+              if (sel) {
+                sel.removeAllRanges();
+                sel.addRange(range);
+              }
+            } catch {}
+          }
+          ifrDoc.execCommand('createLink', false, finalUrl);
+          this.onStructureChanged();
+        }
+      } else if (!rawUrl && anchor) {
+        const parent = anchor.parentNode;
+        while (anchor.firstChild) {
+          parent?.insertBefore(anchor.firstChild, anchor);
+        }
+        anchor.remove();
+        this.onStructureChanged();
+      }
+      this.hideLinkPopover();
+    };
+
+    applyBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      doApply();
+    });
+
+    unlinkBtn?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (anchor) {
+        const parent = anchor.parentNode;
+        while (anchor.firstChild) {
+          parent?.insertBefore(anchor.firstChild, anchor);
+        }
+        anchor.remove();
+        this.onStructureChanged();
+      } else {
+        ifrDoc.execCommand('unlink', false);
+        this.onStructureChanged();
+      }
+      this.hideLinkPopover();
+    });
+
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        doApply();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.hideLinkPopover();
+      }
+    });
+
+    copyBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const val = input.value.trim();
+      if (!val) return;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(val);
+        }
+        copyBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>';
+        setTimeout(() => {
+          copyBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+        }, 1200);
+      } catch {}
+    });
+
+    openBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const val = input.value.trim();
+      if (val && val !== 'https://') {
+        let finalUrl = val;
+        if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(finalUrl)) {
+          finalUrl = 'https://' + finalUrl;
+        }
+        window.open(finalUrl, '_blank', 'noopener,noreferrer');
+      }
+    });
+
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.hideLinkPopover();
+    });
+
+    popover.addEventListener('mousedown', (ev) => ev.stopPropagation());
+    popover.addEventListener('click', (ev) => ev.stopPropagation());
+
+    const onOutsideClick = (evt: MouseEvent) => {
+      const t = evt.target as Node | null;
+      if (t && !popover.contains(t) && !(this.textToolbar && this.textToolbar.contains(t))) {
+        this.hideLinkPopover();
+        document.removeEventListener('click', onOutsideClick);
+        ifrDoc?.removeEventListener('click', onOutsideClick);
+      }
+    };
+    setTimeout(() => {
+      document.addEventListener('click', onOutsideClick);
+      ifrDoc?.addEventListener('click', onOutsideClick);
+    }, 0);
+
+    this.overlayLayer.appendChild(popover);
+    this.linkPopover = popover;
+    setTimeout(() => {
+      input.focus();
+      if (currentHref) {
+        input.select();
+      } else {
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
+    }, 0);
+  }
+
+  public showSpellcheckPopover(
     error: { word: string; suggestions: string[]; range: Range },
     doc: Document
   ): void {
     this.hideSpellcheckPopover();
+    this.hideLinkPopover();
     if (!this.spellcheck || !error) return;
 
     let rect: any;
@@ -720,18 +1048,35 @@ private zoomLevel: number = 1;
    */
   public setViewportMode(mode: ViewportMode): void {
     this.viewportMode = mode;
+    this.containerElement.dataset.viewport = mode;
+    this.element.dataset.viewport = mode;
+    this.containerElement.classList.remove('arch-viewport--desktop', 'arch-viewport--tablet', 'arch-viewport--mobile');
+    this.containerElement.classList.add(`arch-viewport--${mode}`);
+
     if (mode === 'desktop') {
-      this.iframe.style.width = '100%';
-      this.iframe.style.maxWidth = '100%';
-      this.iframe.style.margin = '0';
+      this.iframe.style.setProperty('width', '100%', 'important');
+      this.iframe.style.setProperty('max-width', '100%', 'important');
+      this.iframe.style.setProperty('height', '100%', 'important');
+      this.iframe.style.setProperty('margin', '0', 'important');
+      this.iframe.style.setProperty('border-radius', '0', 'important');
+      this.iframe.style.setProperty('box-shadow', 'none', 'important');
+      this.iframe.style.setProperty('border', 'none', 'important');
     } else if (mode === 'tablet') {
-      this.iframe.style.width = '768px';
-      this.iframe.style.maxWidth = '100%';
-      this.iframe.style.margin = '0 auto';
+      this.iframe.style.setProperty('width', '768px', 'important');
+      this.iframe.style.setProperty('max-width', 'calc(100% - 48px)', 'important');
+      this.iframe.style.setProperty('height', 'calc(100% - 48px)', 'important');
+      this.iframe.style.setProperty('margin', '0 auto', 'important');
+      this.iframe.style.setProperty('border-radius', '20px', 'important');
+      this.iframe.style.setProperty('box-shadow', '0 20px 40px -10px rgba(15, 23, 42, 0.28), 0 0 0 5px #1e293b', 'important');
+      this.iframe.style.setProperty('border', 'none', 'important');
     } else {
-      this.iframe.style.width = '375px';
-      this.iframe.style.maxWidth = '100%';
-      this.iframe.style.margin = '0 auto';
+      this.iframe.style.setProperty('width', '375px', 'important');
+      this.iframe.style.setProperty('max-width', 'calc(100% - 48px)', 'important');
+      this.iframe.style.setProperty('height', 'calc(100% - 48px)', 'important');
+      this.iframe.style.setProperty('margin', '0 auto', 'important');
+      this.iframe.style.setProperty('border-radius', '24px', 'important');
+      this.iframe.style.setProperty('box-shadow', '0 20px 40px -10px rgba(15, 23, 42, 0.28), 0 0 0 5px #1e293b', 'important');
+      this.iframe.style.setProperty('border', 'none', 'important');
     }
     this.syncHUDPosition();
   }
@@ -757,6 +1102,9 @@ private zoomLevel: number = 1;
         this.columnResizeHandles.length > 0)
     ) {
       this.positionFloatingToolbar(target, this.floatingToolbar || undefined);
+    }
+    if (this.linkPopover && this.activeLinkAnchor && ifrDoc?.body?.contains(this.activeLinkAnchor)) {
+      this.repositionLinkPopover(this.activeLinkAnchor);
     }
   }
 
@@ -1665,7 +2013,7 @@ private zoomLevel: number = 1;
       const sectionId = data.replace(/^(arch-)?section:/, '');
       const section = this.events.onResolveSection?.(sectionId);
       if (section && section.html) {
-        this.insertHTML(section.html, targetUnit, position);
+        this.insertRowLayout(section.html, targetUnit, position);
         return;
       }
     }
@@ -1773,6 +2121,44 @@ private zoomLevel: number = 1;
     const styleEl = doc.createElement('style');
     styleEl.id = 'arch-canvas-editor-style';
     styleEl.textContent = `
+      /* Font weight fallbacks: supply genuine 300 (Light) and 600 (Semibold) for system web fonts */
+      @font-face {
+        font-family: 'Arial';
+        font-style: normal;
+        font-weight: 300;
+        src: local('Segoe UI Light'), local('Roboto Light'), local('Helvetica Neue Light'), local('Arial-Light'), local('Arimo Light'), sans-serif;
+      }
+      @font-face {
+        font-family: 'Arial';
+        font-style: normal;
+        font-weight: 600;
+        src: local('Segoe UI Semibold'), local('Roboto Medium'), local('Helvetica Neue Medium'), local('Arial-SemiBold'), local('Arimo SemiBold'), sans-serif;
+      }
+      @font-face {
+        font-family: 'Georgia';
+        font-style: normal;
+        font-weight: 300;
+        src: local('Georgia Pro Light'), local('Segoe UI Light'), serif;
+      }
+      @font-face {
+        font-family: 'Georgia';
+        font-style: normal;
+        font-weight: 600;
+        src: local('Georgia Pro Semibold'), local('Segoe UI Semibold'), serif;
+      }
+      @font-face {
+        font-family: 'Times New Roman';
+        font-style: normal;
+        font-weight: 300;
+        src: local('Segoe UI Light'), local('Times New Roman Light'), serif;
+      }
+      @font-face {
+        font-family: 'Times New Roman';
+        font-style: normal;
+        font-weight: 600;
+        src: local('Segoe UI Semibold'), local('Times New Roman Bold'), serif;
+      }
+
       /* Scrollbar fully removed: wheel/touch scrolling still works, but no classic or overlay
          scrollbar reserves space, so the template always gets the full iframe width. */
       html, body {
@@ -1966,6 +2352,13 @@ private zoomLevel: number = 1;
       .arch-empty-col-placeholder.arch-drop-hover span,
       .arch-empty-col-placeholder:hover span {
         color: #7747ff !important;
+      }
+      @media only screen and (max-width: 620px) {
+        .row-content { width: 100% !important; max-width: 100% !important; }
+        .column { width: 100% !important; display: block !important; box-sizing: border-box !important; }
+        .arch-hide-mobile, .desktop_hide { display: none !important; }
+        .arch-hide-desktop, .mobile_hide { display: block !important; }
+        table.row, table.row-content { width: 100% !important; }
       }
     `;
     (doc.head || doc.documentElement).appendChild(styleEl);
@@ -2520,6 +2913,7 @@ private zoomLevel: number = 1;
    * Exits Inline Text Edit Mode and returns to Frame Selection mode.
    */
   public exitTextEditMode(): void {
+    this.hideLinkPopover();
     if (!this.isEditingText) return;
     this.isEditingText = false;
     const ifrDoc = this.iframe.contentDocument;
@@ -2548,7 +2942,7 @@ private zoomLevel: number = 1;
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
-    const anchor = target.closest('a, area');
+    const anchor = target.closest<HTMLAnchorElement>('a, area');
     if (anchor) {
       e.preventDefault();
     }
@@ -2572,6 +2966,11 @@ private zoomLevel: number = 1;
 
     // If user is currently editing text inside the active editing host, let them place the caret freely!
     if (this.isEditingText && !target.closest('img') && Boolean(target.closest('.arch-editing-text'))) {
+      if (anchor && anchor.tagName.toLowerCase() === 'a') {
+        this.showLinkPopover(anchor);
+      } else {
+        this.hideLinkPopover();
+      }
       return;
     }
 
@@ -2589,6 +2988,7 @@ private zoomLevel: number = 1;
       target === ifrDoc?.body ||
       isOuterWrapperTable(target)
     ) {
+      this.hideLinkPopover();
       this.exitTextEditMode();
       this.clearSelection();
       this.events.onSelectElement(null);
@@ -2601,6 +3001,7 @@ private zoomLevel: number = 1;
       target) as HTMLElement;
 
     if (isOuterWrapperTable(selectable)) {
+      this.hideLinkPopover();
       this.exitTextEditMode();
       this.clearSelection();
       this.events.onSelectElement(null);
@@ -2613,15 +3014,29 @@ private zoomLevel: number = 1;
     if (image) {
       this.exitTextEditMode();
       const imageCol = findEnclosingColumn(image);
-      if (
-        imageCol &&
-        this.activeMoveableUnit !== imageCol &&
-        this.activeMoveableUnit !== image &&
-        this.selectedElement !== image
-      ) {
-        this.selectUnit(imageCol, imageCol);
-      } else {
+      const imageUnit = this.findMoveableUnit(image);
+      const imageArea =
+        imageCol ||
+        (imageUnit && imageUnit !== image && imageUnit !== ifrDoc?.body ? imageUnit : null) ||
+        (image.closest<HTMLElement>('table.image_block, [class*="image_block"], .image-block, .alignment, td, div') ||
+          (image.parentElement !== ifrDoc?.body ? image.parentElement : null) ||
+          image);
+
+      const isAreaOrImageAlreadySelected =
+        this.selectedElement === image ||
+        this.activeMoveableUnit === image ||
+        Boolean(imageArea && (this.activeMoveableUnit === imageArea || this.selectedElement === imageArea)) ||
+        Boolean(imageUnit && (this.activeMoveableUnit === imageUnit || this.selectedElement === imageUnit));
+
+      if (isAreaOrImageAlreadySelected) {
         this.selectUnit(image, image);
+      } else {
+        this.selectUnit(imageArea, imageArea);
+      }
+      if (anchor && anchor.tagName.toLowerCase() === 'a') {
+        this.showLinkPopover(anchor);
+      } else {
+        this.hideLinkPopover();
       }
       return;
     }
@@ -2640,6 +3055,11 @@ private zoomLevel: number = 1;
         const err = this.spellcheck && ifrDoc ? findSpellingErrorAt(ifrDoc, e.clientX, e.clientY) : null;
         if (err && ifrDoc) this.showSpellcheckPopover(err, ifrDoc);
       }
+      if (anchor && anchor.tagName.toLowerCase() === 'a') {
+        this.showLinkPopover(anchor);
+      } else {
+        this.hideLinkPopover();
+      }
       return;
     }
 
@@ -2648,11 +3068,17 @@ private zoomLevel: number = 1;
       const deepUnit = this.findMoveableUnit(selectable);
       this.exitTextEditMode();
       this.selectUnit(selectable, deepUnit);
+      if (anchor && anchor.tagName.toLowerCase() === 'a') {
+        this.showLinkPopover(anchor);
+      } else {
+        this.hideLinkPopover();
+      }
       return;
     }
 
     const chain = getContainerChain(selectable);
     if (chain.length === 0) {
+      this.hideLinkPopover();
       this.exitTextEditMode();
       this.clearSelection();
       this.events.onSelectElement(null);
@@ -2664,6 +3090,11 @@ private zoomLevel: number = 1;
     // 1. If clicking inside the currently selected container, keep that container selected and focus the clicked item
     if (this.activeMoveableUnit && chain.includes(this.activeMoveableUnit)) {
       this.selectUnit(selectable, this.activeMoveableUnit);
+      if (anchor && anchor.tagName.toLowerCase() === 'a') {
+        this.showLinkPopover(anchor);
+      } else {
+        this.hideLinkPopover();
+      }
       return;
     }
 
@@ -2677,6 +3108,11 @@ private zoomLevel: number = 1;
         if (sameRoleUnit) {
           this.exitTextEditMode();
           this.selectUnit(selectable, sameRoleUnit);
+          if (anchor && anchor.tagName.toLowerCase() === 'a') {
+            this.showLinkPopover(anchor);
+          } else {
+            this.hideLinkPopover();
+          }
           return;
         }
       }
@@ -2685,6 +3121,11 @@ private zoomLevel: number = 1;
     // 3. Otherwise select the element and its top container!
     this.exitTextEditMode();
     this.selectUnit(selectable, chain[0]);
+    if (anchor && anchor.tagName.toLowerCase() === 'a') {
+      this.showLinkPopover(anchor);
+    } else {
+      this.hideLinkPopover();
+    }
   }
 
   /**
@@ -2826,7 +3267,7 @@ private zoomLevel: number = 1;
     }
 
     const effectiveTarget = resolveEffectiveMoveUnit(unit);
-    // FLIP snapshot of every sibling (rows, blocks and columns) so ▲ ▼ ◀ ▶ moves glide instead of snapping
+    // FLIP snapshot of every sibling (rows, blocks and columns) so arrow moves glide instead of snapping
     const oldPos = new Map<HTMLElement, { left: number; top: number }>();
     getMoveableSiblings(effectiveTarget).forEach((el) => {
       const r = el.getBoundingClientRect();
@@ -2904,8 +3345,8 @@ private zoomLevel: number = 1;
 
   /**
    * Renders the RGE Studio selection overlay:
-   * 1. Purple circular drag handle (✥) centered on the right border
-   * 2. Bottom action bar ([💬] [🗑] [⧉]) attached to the bottom edge
+   * 1. Purple circular drag handle centered on the right border
+   * 2. Bottom action bar (Component, Delete, Duplicate) attached to the bottom edge
    * 3. Floating rich-text formatting toolbar hovering above editable text elements
    * 4. Image resize corner handles when an image is selected
    */
@@ -2947,7 +3388,7 @@ private zoomLevel: number = 1;
       this.moveHandle = moveHandle;
     }
 
-    // 1. Bottom Action Bar (Component, Delete, Duplicate Attached to Bottom Edge) — hidden during text edit mode
+    // 1. Bottom Action Bar (Component, Delete, Duplicate Attached to Bottom Edge) - hidden during text edit mode
     if (!this.isEditingText) {
       const effectiveActionUnit =
         (this.activeMoveableUnit && this.activeMoveableUnit.classList?.contains('arch-selected-element') ? this.activeMoveableUnit : null) ||
@@ -3043,53 +3484,139 @@ private zoomLevel: number = 1;
             <input type="color" id="tb-hilite-input" style="position:absolute;opacity:0;width:0;height:0;border:none;padding:0;margin:0;" value="#facc15" />
           </button>
           <span class="arch-toolbar-divider"></span>
-          <button type="button" class="arch-toolbar-btn" data-cmd="superscript" title="Superscript">X²</button>
-          <button type="button" class="arch-toolbar-btn" data-cmd="subscript" title="Subscript">X₂</button>
-          <button type="button" class="arch-toolbar-btn" id="btn-tb-special-char" title="Special characters">Ω</button>
+          <button type="button" class="arch-toolbar-btn" data-cmd="superscript" title="Superscript">X<sup>2</sup></button>
+          <button type="button" class="arch-toolbar-btn" data-cmd="subscript" title="Subscript">X<sub>2</sub></button>
+          <button type="button" class="arch-toolbar-btn" id="btn-tb-special-char" title="Special characters">&Omega;</button>
           <span class="arch-toolbar-divider"></span>
           <button type="button" class="arch-toolbar-btn" id="btn-tb-align" title="Text Alignment">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/></svg>
-            <span style="font-size: 8px; margin-left: 1px;">▾</span>
+            <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="margin-left: 2px;"><path d="m6 9 6 6 6-6"/></svg>
           </button>
-          <button type="button" class="arch-toolbar-btn" data-cmd="undo" title="Undo">↺</button>
-          <button type="button" class="arch-toolbar-btn" id="btn-tb-emoji" title="Insert Emoji">😊</button>
-          <button type="button" class="arch-toolbar-btn" id="btn-tb-expand" title="Expand">⛶</button>
-        </div>
-        <div class="arch-rge-toolbar-row arch-rge-toolbar-row--sub">
+          <button type="button" class="arch-toolbar-btn" data-cmd="undo" title="Undo">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+          </button>
           <button type="button" class="arch-toolbar-btn" id="btn-tb-link" title="Insert Link">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></svg>
           </button>
-          <button type="button" class="arch-toolbar-btn" data-cmd="unlink" title="Remove Link">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="m5.16 11.75-1.72 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+          <button type="button" class="arch-toolbar-btn" id="btn-tb-unlink" data-cmd="unlink" title="Remove Link">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
           </button>
-          <button type="button" class="arch-toolbar-text-btn" id="btn-tb-special-links">
-            Special links <span style="font-size: 9px; margin-left: 2px;">▾</span>
+          <span class="arch-toolbar-divider"></span>
+          <button type="button" class="arch-toolbar-btn" id="btn-tb-more" title="More options">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <circle cx="12" cy="12" r="1.5"/>
+              <circle cx="19" cy="12" r="1.5"/>
+              <circle cx="5" cy="12" r="1.5"/>
+            </svg>
           </button>
-          <button type="button" class="arch-toolbar-text-btn" id="btn-tb-merge-tags">
-            Merge tags <span style="font-size: 9px; margin-left: 2px;">▾</span>
+        </div>
+        <div class="arch-tb-more-dropdown" style="display: none;">
+          <button type="button" class="arch-tb-dropdown-item" id="btn-tb-emoji" title="Insert Emoji">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
+            <span>Insert emoji</span>
+          </button>
+          <button type="button" class="arch-tb-dropdown-item" id="btn-tb-expand" title="Expand">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            <span>Expand</span>
+          </button>
+          <div class="arch-tb-dropdown-divider"></div>
+          <button type="button" class="arch-tb-dropdown-item" id="btn-tb-special-links" title="Special Links">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span>Special links</span>
+          </button>
+          <button type="button" class="arch-tb-dropdown-item" id="btn-tb-merge-tags" title="Merge Tags">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+            <span>Merge tags</span>
           </button>
         </div>
       `;
+
+      // Popovers & More (...) Dropdown
+      const moreBtn = textToolbar.querySelector<HTMLButtonElement>('#btn-tb-more');
+      const moreDropdown = textToolbar.querySelector<HTMLElement>('.arch-tb-more-dropdown');
+
+      let specialCharPopover: HTMLDivElement | null = null;
+      let emojiPopover: HTMLDivElement | null = null;
 
       // Bind formatting actions
       textToolbar.querySelectorAll<HTMLButtonElement>('[data-cmd]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (moreDropdown) {
+            moreDropdown.style.display = 'none';
+            moreBtn?.classList.remove('is-active');
+          }
+          if (this.linkPopover) {
+            this.hideLinkPopover();
+          }
           const cmd = btn.getAttribute('data-cmd');
           if (cmd && ifrDoc) {
+            if (cmd === 'unlink') {
+              const sel = ifrDoc.getSelection();
+              let anchor: HTMLAnchorElement | null = null;
+              if (sel && sel.anchorNode) {
+                anchor = ((sel.anchorNode.nodeType === Node.ELEMENT_NODE
+                  ? (sel.anchorNode as HTMLElement)
+                  : sel.anchorNode.parentElement)?.closest('a')) as HTMLAnchorElement | null;
+              }
+              if (!anchor && savedRange) {
+                const startParent = savedRange.startContainer.nodeType === Node.ELEMENT_NODE
+                  ? (savedRange.startContainer as HTMLElement)
+                  : savedRange.startContainer.parentElement;
+                anchor = (startParent?.closest('a')) as HTMLAnchorElement | null;
+              }
+              if (anchor) {
+                const parent = anchor.parentNode;
+                while (anchor.firstChild) {
+                  parent?.insertBefore(anchor.firstChild, anchor);
+                }
+                anchor.remove();
+                this.onStructureChanged();
+                return;
+              }
+            }
             ifrDoc.execCommand(cmd, false);
             this.onStructureChanged();
           }
         });
       });
 
+      moreBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.linkPopover) { this.hideLinkPopover(); }
+        if (specialCharPopover) { specialCharPopover.remove(); specialCharPopover = null; }
+        if (emojiPopover) { emojiPopover.remove(); emojiPopover = null; }
+
+        const isVisible = moreDropdown?.style.display !== 'none';
+        if (moreDropdown) {
+          moreDropdown.style.display = isVisible ? 'none' : 'flex';
+        }
+        moreBtn.classList.toggle('is-active', !isVisible);
+      });
+
+      moreDropdown?.addEventListener('mousedown', (e) => e.stopPropagation());
+      moreDropdown?.addEventListener('click', (e) => e.stopPropagation());
+
       textToolbar.querySelector('#btn-tb-link')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        const url = prompt('Enter destination URL:', 'https://');
-        if (url && ifrDoc) {
-          ifrDoc.execCommand('createLink', false, url);
-          this.onStructureChanged();
+        if (moreDropdown) {
+          moreDropdown.style.display = 'none';
+          moreBtn?.classList.remove('is-active');
         }
+        if (specialCharPopover) {
+          specialCharPopover.remove();
+          specialCharPopover = null;
+        }
+        if (emojiPopover) {
+          emojiPopover.remove();
+          emojiPopover = null;
+        }
+        if (this.linkPopover) {
+          this.hideLinkPopover();
+          return;
+        }
+        saveSelection();
+        this.showLinkPopover(savedRange || undefined);
       });
 
       textToolbar.querySelector('#btn-tb-text-color')?.addEventListener('click', (e) => {
@@ -3165,10 +3692,178 @@ private zoomLevel: number = 1;
         this.onStructureChanged();
       });
 
+      textToolbar.querySelector('#btn-tb-special-char')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (moreDropdown) {
+          moreDropdown.style.display = 'none';
+          moreBtn?.classList.remove('is-active');
+        }
+        if (this.linkPopover) {
+          this.hideLinkPopover();
+        }
+        if (emojiPopover) {
+          emojiPopover.remove();
+          emojiPopover = null;
+        }
+        if (specialCharPopover) {
+          specialCharPopover.remove();
+          specialCharPopover = null;
+          return;
+        }
+        saveSelection();
+
+        const popover = document.createElement('div');
+        popover.className = 'arch-special-char-popover';
+        popover.innerHTML = `
+          <div class="arch-special-char-header">
+            <span class="arch-special-char-title">Special Characters</span>
+            <button type="button" class="arch-special-char-close" title="Close">&times;</button>
+          </div>
+          <div class="arch-special-char-search-wrap">
+            <input type="text" class="arch-special-char-search" placeholder="Search symbol or name..." />
+          </div>
+          <div class="arch-special-char-categories">
+            ${SPECIAL_CHAR_CATEGORIES.map((c, i) => `<button type="button" class="arch-special-char-cat-btn${i === 0 ? ' is-active' : ''}" data-cat="${c}">${c}</button>`).join('')}
+          </div>
+          <div class="arch-special-char-grid"></div>
+        `;
+
+        let activeCat: string = 'All';
+        let searchTerm = '';
+        const grid = popover.querySelector<HTMLElement>('.arch-special-char-grid')!;
+        const searchInput = popover.querySelector<HTMLInputElement>('.arch-special-char-search')!;
+
+        const renderGrid = () => {
+          const term = searchTerm.trim().toLowerCase();
+          const filtered = SPECIAL_CHARACTERS.filter((item) => {
+            const matchCat = activeCat === 'All' || item.category === activeCat;
+            if (!matchCat) return false;
+            if (!term) return true;
+            return item.char.includes(term) || item.name.toLowerCase().includes(term);
+          });
+
+          if (filtered.length === 0) {
+            grid.innerHTML = '<div class="arch-special-char-empty">No characters found</div>';
+            return;
+          }
+
+          grid.innerHTML = filtered.map((item) =>
+            `<button type="button" class="arch-special-char-btn" data-char="${item.char}" title="${item.name}">${item.char}</button>`
+          ).join('');
+        };
+
+        renderGrid();
+
+        const categories = popover.querySelector<HTMLElement>('.arch-special-char-categories');
+        let isDown = false;
+        let startX = 0;
+        let scrollStart = 0;
+        let hasDragged = false;
+
+        if (categories) {
+          // Horizontal mouse wheel scrolling without showing any scrollbar
+          categories.addEventListener('wheel', (ev) => {
+            if (ev.deltaY !== 0 || ev.deltaX !== 0) {
+              ev.preventDefault();
+              categories.scrollLeft += (ev.deltaY || ev.deltaX) * 0.9;
+            }
+          }, { passive: false });
+
+          // Drag-to-scroll interaction for horizontal category buttons
+          categories.addEventListener('mousedown', (ev) => {
+            isDown = true;
+            hasDragged = false;
+            startX = ev.pageX - categories.offsetLeft;
+            scrollStart = categories.scrollLeft;
+          });
+
+          window.addEventListener('mousemove', (ev) => {
+            if (!isDown) return;
+            const x = ev.pageX - categories.offsetLeft;
+            const walk = x - startX;
+            if (Math.abs(walk) > 4) {
+              hasDragged = true;
+            }
+            categories.scrollLeft = scrollStart - walk;
+          });
+
+          window.addEventListener('mouseup', () => {
+            isDown = false;
+          });
+        }
+
+        popover.querySelectorAll<HTMLButtonElement>('.arch-special-char-cat-btn').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (hasDragged) {
+              hasDragged = false;
+              return;
+            }
+            popover.querySelectorAll('.arch-special-char-cat-btn').forEach((b) => b.classList.remove('is-active'));
+            btn.classList.add('is-active');
+            activeCat = btn.getAttribute('data-cat') || 'All';
+            renderGrid();
+            btn.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+          });
+        });
+
+        searchInput.addEventListener('input', () => {
+          searchTerm = searchInput.value;
+          renderGrid();
+        });
+
+        grid.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.arch-special-char-btn');
+          if (!btn) return;
+          const char = btn.getAttribute('data-char');
+          if (!char) return;
+          editableHost.focus();
+          restoreSelection();
+          ifrDoc.execCommand('insertText', false, char);
+          saveSelection();
+          this.onStructureChanged();
+          popover.remove();
+          specialCharPopover = null;
+        });
+
+        popover.querySelector('.arch-special-char-close')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          popover.remove();
+          specialCharPopover = null;
+        });
+
+        popover.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape') {
+            ev.stopPropagation();
+            popover.remove();
+            specialCharPopover = null;
+            editableHost.focus();
+          }
+        });
+
+        popover.addEventListener('mousedown', (ev) => ev.stopPropagation());
+        popover.addEventListener('click', (ev) => ev.stopPropagation());
+
+        textToolbar.appendChild(popover);
+        specialCharPopover = popover;
+        setTimeout(() => searchInput.focus(), 0);
+      });
+
       // Emoji picker (emoji-picker-element web component, lazy-loaded on first open)
-      let emojiPopover: HTMLDivElement | null = null;
       textToolbar.querySelector('#btn-tb-emoji')?.addEventListener('click', async (e) => {
         e.stopPropagation();
+        if (moreDropdown) {
+          moreDropdown.style.display = 'none';
+          moreBtn?.classList.remove('is-active');
+        }
+        if (this.linkPopover) {
+          this.hideLinkPopover();
+        }
+        if (specialCharPopover) {
+          specialCharPopover.remove();
+          specialCharPopover = null;
+        }
         if (emojiPopover) {
           emojiPopover.remove();
           emojiPopover = null;
@@ -3195,6 +3890,14 @@ private zoomLevel: number = 1;
         popover.addEventListener('click', (ev) => ev.stopPropagation());
         textToolbar.appendChild(popover);
         emojiPopover = popover;
+      });
+
+      textToolbar.querySelector('#btn-tb-expand')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (moreDropdown) {
+          moreDropdown.style.display = 'none';
+          moreBtn?.classList.remove('is-active');
+        }
       });
 
       // Prevent clicking buttons in the toolbar from blurring the iframe or dropping the active text selection
@@ -3689,6 +4392,7 @@ private zoomLevel: number = 1;
   }
 
   private removeFloatingToolbar(): void {
+    this.hideLinkPopover();
     if (this.bottomActions) {
       this.bottomActions.remove();
       this.bottomActions = null;
@@ -3863,10 +4567,16 @@ private zoomLevel: number = 1;
       width = ImageAdapter.getWidth(el, targetUnit);
     }
 
-    const padCell =
-      el.closest<HTMLElement>('td.pad') ||
-      targetUnit.querySelector<HTMLElement>(':scope > tbody > tr > td.pad, :scope > tr > td.pad, td.pad');
-    const effectivePadEl = padCell || targetUnit;
+    const isRow = type === 'row' || type === 'section';
+    const isCol = type === 'column';
+    const tag = el.tagName.toLowerCase();
+    const effectivePadEl = isRow
+      ? targetUnit.querySelector<HTMLElement>('.row-content') || targetUnit
+      : isCol
+      ? targetUnit.querySelector<HTMLElement>('.border, .column-content') || targetUnit
+      : (tag !== 'img' && tag !== 'table' && tag !== 'tr' && tag !== 'tbody' && el.style && (el.style.padding || el.style.paddingTop))
+      ? el
+      : el.closest<HTMLElement>('td.pad') || targetUnit.querySelector<HTMLElement>(':scope > tbody > tr > td.pad, :scope > tr > td.pad, td.pad, td') || targetUnit;
 
     return {
       tagName: el.tagName.toLowerCase(),
@@ -4129,13 +4839,21 @@ private zoomLevel: number = 1;
 
       if (placeholder && placeholder.parentElement) {
         const slot = placeholder.parentElement;
+        if (/^<(?:table\b[^>]*\bclass\s*=\s*["'][^"']*\brow\b|section\b)/i.test(htmlSnippet.trim())) {
+          this.insertRowLayout(htmlSnippet, targetElement, position);
+          return;
+        }
         const wrapped = wrapContextAwareHtmlSnippet(htmlSnippet, slot.tagName.toLowerCase());
         placeholder.insertAdjacentHTML('afterend', wrapped);
         insertedEl = placeholder.nextElementSibling as HTMLElement;
         placeholder.remove();
-      } else if (isColumnElement(refUnit)) {
-        const slot = getColumnSlotContainer(refUnit);
+      } else if (isColumnElement(refUnit) || findSingleCellDropSlot(refUnit) === refUnit || /^(td|th)$/i.test(refUnit.tagName)) {
+        const slot = isColumnElement(refUnit) ? getColumnSlotContainer(refUnit) : refUnit;
         slot.querySelectorAll('.arch-empty-col-placeholder, [data-arch-placeholder]').forEach((p) => p.remove());
+        if (/^<(?:table\b[^>]*\bclass\s*=\s*["'][^"']*\brow\b|section\b)/i.test(htmlSnippet.trim())) {
+          this.insertRowLayout(htmlSnippet, targetElement, position);
+          return;
+        }
         const wrapped = wrapContextAwareHtmlSnippet(htmlSnippet, slot.tagName.toLowerCase());
         const insertPosition = position === 'before' ? 'afterbegin' : 'beforeend';
         slot.insertAdjacentHTML(insertPosition, wrapped);
@@ -4144,6 +4862,10 @@ private zoomLevel: number = 1;
           : (slot.lastElementChild as HTMLElement);
       } else {
         const parentTag = refUnit.parentElement.tagName.toLowerCase();
+        if (/^<(?:table\b[^>]*\bclass\s*=\s*["'][^"']*\brow\b|section\b)/i.test(htmlSnippet.trim())) {
+          this.insertRowLayout(htmlSnippet, targetElement, position);
+          return;
+        }
         const wrapped = wrapContextAwareHtmlSnippet(htmlSnippet, parentTag);
         const insertPosition = position === 'before' ? 'beforebegin' : 'afterend';
         refUnit.insertAdjacentHTML(insertPosition, wrapped);
@@ -4154,6 +4876,10 @@ private zoomLevel: number = 1;
     } else {
       const container = findPrimaryContentContainer(ifrDoc);
       const containerTag = container.tagName.toLowerCase();
+      if (/^<(?:table\b[^>]*\bclass\s*=\s*["'][^"']*\brow\b|section\b)/i.test(htmlSnippet.trim())) {
+        this.insertRowLayout(htmlSnippet, targetElement, position);
+        return;
+      }
       const wrapped = wrapContextAwareHtmlSnippet(htmlSnippet, containerTag);
       const insertPosition = position === 'before' ? 'afterbegin' : 'beforeend';
       container.insertAdjacentHTML(insertPosition, wrapped);
@@ -4174,7 +4900,7 @@ private zoomLevel: number = 1;
    * Inserts a new multi-column Row Section into the email layout.
    */
   public insertRowLayout(
-    layout: RowLayoutType,
+    layout: RowLayoutType | string,
     targetElement?: HTMLElement | null,
     position: 'before' | 'after' = 'after'
   ): void {
@@ -4184,10 +4910,49 @@ private zoomLevel: number = 1;
     const refUnit = targetElement || this.activeMoveableUnit;
     const rawRow =
       refUnit?.closest<HTMLElement>('table.row, section') ||
-      (refUnit ? resolveEffectiveMoveUnit(refUnit) : null);
+      (() => {
+        if (!refUnit) return null;
+        const nonBlock =
+          refUnit.closest<HTMLElement>(
+            'table.image_block, table.button_block, table.paragraph_block, table.text_block, table.divider_block, table.heading_block, table.social_block, table.spacer_block, table.html_block, table.list_block'
+          )?.parentElement || refUnit;
+        let tr: HTMLElement | null = nonBlock.closest<HTMLElement>('tr');
+        while (tr) {
+          const tbl = tr.closest<HTMLElement>('table');
+          if (!tbl || isOuterWrapperTable(tbl) || tr.querySelector('table.row, section')) {
+            break;
+          }
+          const rowsInTbl = Array.from((tr.parentElement || tbl).children).filter(
+            (c) => c.tagName.toLowerCase() === 'tr'
+          );
+          if (rowsInTbl.length === 1) {
+            const outerTr = tbl.parentElement?.closest<HTMLElement>('tr') || null;
+            const outerTbl = outerTr?.closest<HTMLElement>('table') || null;
+            if (outerTr && outerTbl && !isOuterWrapperTable(outerTbl)) {
+              tr = outerTr;
+              continue;
+            }
+            return tbl;
+          }
+          return tr;
+        }
+        const escalated = resolveEffectiveMoveUnit(refUnit);
+        return isRowElement(escalated) || escalated.tagName.toLowerCase() === 'tr' ? escalated : null;
+      })();
     const effectiveRow =
-      rawRow && (isRowElement(rawRow) || rawRow.tagName.toLowerCase() === 'tr')
-        ? resolveEffectiveMoveUnit(rawRow)
+      rawRow && (isRowElement(rawRow) || /^(tr|table|section)$/i.test(rawRow.tagName))
+        ? (() => {
+            const esc = resolveEffectiveMoveUnit(rawRow);
+            const candidate =
+              !isColumnElement(esc) &&
+              esc.parentElement?.tagName.toLowerCase() !== 'tr' &&
+              (isRowElement(esc) || /^(tr|table|section)$/i.test(esc.tagName))
+                ? esc
+                : rawRow;
+            return !isColumnElement(candidate) && candidate.parentElement?.tagName.toLowerCase() !== 'tr'
+              ? candidate
+              : null;
+          })()
         : null;
     const rowContent =
       refUnit?.closest<HTMLElement>('.row-content') ||
@@ -4210,7 +4975,9 @@ private zoomLevel: number = 1;
     if (effectiveRow && effectiveRow.parentElement && effectiveRow !== ifrDoc.body) {
       const parentTag = effectiveRow.parentElement.tagName.toLowerCase();
       const wrapInTr = parentTag === 'tbody' || parentTag === 'table';
-      const html = buildRowLayoutHtml(layout, wrapInTr, contentWidth, contentAlign);
+      const html = layout.trim().startsWith('<')
+        ? wrapContextAwareHtmlSnippet(layout, wrapInTr ? 'tbody' : 'td')
+        : buildRowLayoutHtml(layout as RowLayoutType, wrapInTr, contentWidth, contentAlign);
       const insertPosition = position === 'before' ? 'beforebegin' : 'afterend';
       effectiveRow.insertAdjacentHTML(insertPosition, html);
       insertedRow = position === 'before'
@@ -4224,7 +4991,9 @@ private zoomLevel: number = 1;
           : resolveEffectiveMoveUnit(existingRows[existingRows.length - 1]);
         const parentTag = targetRow.parentElement?.tagName.toLowerCase() || 'td';
         const wrapInTr = parentTag === 'tbody' || parentTag === 'table';
-        const html = buildRowLayoutHtml(layout, wrapInTr, contentWidth, contentAlign);
+        const html = layout.trim().startsWith('<')
+        ? wrapContextAwareHtmlSnippet(layout, wrapInTr ? 'tbody' : 'td')
+        : buildRowLayoutHtml(layout as RowLayoutType, wrapInTr, contentWidth, contentAlign);
         const insertPosition = position === 'before' ? 'beforebegin' : 'afterend';
         targetRow.insertAdjacentHTML(insertPosition, html);
         insertedRow = position === 'before'
@@ -4237,7 +5006,9 @@ private zoomLevel: number = 1;
           : container;
         const containerTag = rowContainer.tagName.toLowerCase();
         const wrapInTr = containerTag === 'tbody' || containerTag === 'table';
-        const html = buildRowLayoutHtml(layout, wrapInTr, contentWidth, contentAlign);
+        const html = layout.trim().startsWith('<')
+        ? wrapContextAwareHtmlSnippet(layout, wrapInTr ? 'tbody' : 'td')
+        : buildRowLayoutHtml(layout as RowLayoutType, wrapInTr, contentWidth, contentAlign);
         const insertPosition = position === 'before' ? 'afterbegin' : 'beforeend';
         rowContainer.insertAdjacentHTML(insertPosition, html);
         insertedRow = position === 'before'
@@ -4259,9 +5030,9 @@ private zoomLevel: number = 1;
    */
   public adjustHeight(): void {
     if (this.viewportMode === 'desktop') {
-      this.iframe.style.width = '100%';
+      this.iframe.style.setProperty('width', '100%', 'important');
+      this.iframe.style.setProperty('height', '100%', 'important');
     }
-    this.iframe.style.height = '100%';
   }
 
   /**

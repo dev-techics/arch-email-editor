@@ -109,4 +109,33 @@ describe('AI sidepanel', () => {
     editor = null;
     expect(container.querySelector('.arch-ai-sidepanel')).toBeNull();
   });
+
+  it('renders default prompt chips when no custom prompts are passed', () => {
+    editor = ArchEmailEditor.create(container);
+    container.querySelector<HTMLButtonElement>('.arch-btn--ai')!.click();
+
+    const chips = Array.from(container.querySelectorAll<HTMLButtonElement>('.arch-ai-chip'));
+    expect(chips.map((c) => c.textContent?.trim())).toEqual([
+      'Summarize this article',
+      'Rewrite this text',
+      'Translate',
+      'Explain',
+    ]);
+  });
+
+  it('renders custom prompt chips when configured via ai.prompts or aiPrompts', () => {
+    editor = ArchEmailEditor.create(container, {
+      ai: {
+        prompts: ['Fix grammar', 'Make formal', 'Shorten email'],
+      },
+    });
+    container.querySelector<HTMLButtonElement>('.arch-btn--ai')!.click();
+
+    const chips = Array.from(container.querySelectorAll<HTMLButtonElement>('.arch-ai-chip'));
+    expect(chips.map((c) => c.textContent?.trim())).toEqual([
+      'Fix grammar',
+      'Make formal',
+      'Shorten email',
+    ]);
+  });
 });

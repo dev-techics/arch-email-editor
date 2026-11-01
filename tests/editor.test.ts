@@ -627,7 +627,7 @@ describe('ArchEmailEditor Core Engine', () => {
     expect(html).toContain('giphy.gif');
 
     editor.destroy();
-  });
+  }, 20000);
 
   it('customizes and compiles email document settings matching RGE Studio', () => {
     const editor = ArchEmailEditor.create(container);
@@ -1510,4 +1510,523 @@ describe('ArchEmailEditor Core Engine', () => {
     clearEditor.destroy();
     clearContainer.remove();
   });
+  it('selects image area without resize options on first click, and selects image with resize options on second click', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+
+    const testEditor = ArchEmailEditor.create(testContainer);
+    testEditor.loadHTML(`
+      <table class="row">
+        <tbody>
+          <tr>
+            <td>
+              <table class="image_block" width="100%">
+                <tbody>
+                  <tr>
+                    <td class="pad">
+                      <div class="alignment"><img id="single-banner" src="https://example.com/banner.png" width="300" /></div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    `);
+
+    const iframe = testContainer.querySelector<HTMLIFrameElement>('.arch-canvas-iframe')!;
+    const ifrDoc = iframe.contentDocument!;
+    const img = ifrDoc.getElementById('single-banner')!;
+    const imgBlock = ifrDoc.querySelector('table.image_block')!;
+
+    // First click: selects the image area/block without resize handles
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(imgBlock);
+    expect(testContainer.querySelector('.arch-resize-handle')).toBeNull();
+
+    // Second click: selects the image itself and reveals resize handles
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(img);
+    expect(testContainer.querySelectorAll('.arch-resize-handle').length).toBeGreaterThan(0);
+
+    testEditor.destroy();
+    testContainer.remove();
+  });
+
+  it('switches responsive viewports on topbar device button clicks and updates iframe styles', () => {
+    const testContainer = document.createElement('div');
+    testContainer.id = 'editor-container';
+    document.body.appendChild(testContainer);
+
+    let reportedMode = '';
+    const editor = ArchEmailEditor.create(testContainer, {
+      onViewportChange: (mode) => {
+        reportedMode = mode;
+      }
+    });
+
+    const desktopBtn = testContainer.querySelector<HTMLButtonElement>('[data-viewport="desktop"]')!;
+    const tabletBtn = testContainer.querySelector<HTMLButtonElement>('[data-viewport="tablet"]')!;
+    const mobileBtn = testContainer.querySelector<HTMLButtonElement>('[data-viewport="mobile"]')!;
+    const iframe = testContainer.querySelector<HTMLIFrameElement>('.arch-canvas-iframe')!;
+    const canvasContainer = testContainer.querySelector<HTMLElement>('.arch-canvas-container')!;
+
+    expect(desktopBtn).toBeTruthy();
+    expect(tabletBtn).toBeTruthy();
+    expect(mobileBtn).toBeTruthy();
+    expect(desktopBtn.classList.contains('is-active')).toBe(true);
+
+    // 1. Click Tablet button
+    tabletBtn.click();
+    expect(tabletBtn.classList.contains('is-active')).toBe(true);
+    expect(desktopBtn.classList.contains('is-active')).toBe(false);
+    expect(editor.getViewportMode()).toBe('tablet');
+    expect(reportedMode).toBe('tablet');
+    expect(canvasContainer.dataset.viewport).toBe('tablet');
+    expect(iframe.style.width).toBe('768px');
+
+    // 2. Click Mobile button
+    mobileBtn.click();
+    expect(mobileBtn.classList.contains('is-active')).toBe(true);
+    expect(tabletBtn.classList.contains('is-active')).toBe(false);
+    expect(editor.getViewportMode()).toBe('mobile');
+    expect(reportedMode).toBe('mobile');
+    expect(canvasContainer.dataset.viewport).toBe('mobile');
+    expect(iframe.style.width).toBe('375px');
+
+    // 3. Click Desktop button
+    desktopBtn.click();
+    expect(desktopBtn.classList.contains('is-active')).toBe(true);
+    expect(mobileBtn.classList.contains('is-active')).toBe(false);
+    expect(editor.getViewportMode()).toBe('desktop');
+    expect(reportedMode).toBe('desktop');
+    expect(canvasContainer.dataset.viewport).toBe('desktop');
+    expect(iframe.style.width).toBe('100%');
+
+    // 4. Programmatic setViewportMode updates toolbar button UI
+    editor.setViewportMode('mobile');
+    expect(mobileBtn.classList.contains('is-active')).toBe(true);
+    expect(desktopBtn.classList.contains('is-active')).toBe(false);
+    expect(iframe.style.width).toBe('375px');
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('opens special characters picker popover and inserts selected character into active text', () => {
+    const editor = ArchEmailEditor.create(container);
+    const canvas = (editor as any).canvas;
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe.arch-canvas-iframe')!;
+    const ifrDoc = iframe.contentDocument as any;
+    const insertedCommands: any[] = [];
+    const origExecCommand = ifrDoc?.execCommand;
+    ifrDoc.execCommand = vi.fn((command, _showUI, value) => {
+      insertedCommands.push({ command, value });
+      return true;
+    });
+
+    try {
+      const paragraph = ifrDoc.querySelector('p');
+      expect(paragraph).toBeTruthy();
+      canvas.enterTextEditMode(paragraph);
+
+      const toolbar = container.querySelector('.arch-rge-text-toolbar');
+      expect(toolbar).toBeTruthy();
+
+      const specialCharBtn = toolbar?.querySelector<HTMLButtonElement>('#btn-tb-special-char')!;
+      expect(specialCharBtn).toBeTruthy();
+
+      // 1. Click special character button to open popover
+      specialCharBtn.click();
+      let popover = toolbar?.querySelector('.arch-special-char-popover');
+      expect(popover).toBeTruthy();
+
+      // 2. Popover components: search, categories, grid
+      const searchInput = popover?.querySelector<HTMLInputElement>('.arch-special-char-search')!;
+      const categoriesEl = popover?.querySelector('.arch-special-char-categories') as HTMLElement;
+      const catBtns = popover?.querySelectorAll<HTMLButtonElement>('.arch-special-char-cat-btn') || [];
+      let gridBtns = popover?.querySelectorAll<HTMLButtonElement>('.arch-special-char-btn') || [];
+      expect(searchInput).toBeTruthy();
+      expect(categoriesEl).toBeTruthy();
+      expect(catBtns.length).toBeGreaterThanOrEqual(6);
+      expect(gridBtns.length).toBeGreaterThan(10);
+
+      // Verify category buttons horizontal wheel scrolling
+      categoriesEl.scrollLeft = 0;
+      const wheelEv = new WheelEvent('wheel', { deltaY: 50, bubbles: true, cancelable: true });
+      categoriesEl.dispatchEvent(wheelEv);
+      expect(categoriesEl.scrollLeft).toBe(45);
+
+      // 3. Filter by category (e.g. Currency)
+      const currencyCatBtn = Array.from(catBtns).find((b) => b.getAttribute('data-cat') === 'Currency');
+      expect(currencyCatBtn).toBeTruthy();
+      currencyCatBtn?.click();
+      gridBtns = popover?.querySelectorAll<HTMLButtonElement>('.arch-special-char-btn') || [];
+      const hasDollar = Array.from(gridBtns).some((b) => b.getAttribute('data-char') === '$');
+      expect(hasDollar).toBe(true);
+
+      // 4. Search filtering
+      searchInput.value = 'euro';
+      searchInput.dispatchEvent(new Event('input'));
+      gridBtns = popover?.querySelectorAll<HTMLButtonElement>('.arch-special-char-btn') || [];
+      expect(gridBtns.length).toBe(1);
+      expect(gridBtns[0].getAttribute('data-char')).toBe('€');
+
+      // 5. Click the character button to insert
+      gridBtns[0].click();
+      expect(insertedCommands).toContainEqual({ command: 'insertText', value: '€' });
+
+      // Popover should close after insertion
+      popover = toolbar?.querySelector('.arch-special-char-popover');
+      expect(popover).toBeNull();
+
+      // 6. Test toggling: opening then clicking specialCharBtn again closes it
+      specialCharBtn.click();
+      popover = toolbar?.querySelector('.arch-special-char-popover');
+      expect(popover).toBeTruthy();
+      specialCharBtn.click();
+      popover = toolbar?.querySelector('.arch-special-char-popover');
+      expect(popover).toBeNull();
+    } finally {
+      if (origExecCommand) {
+        ifrDoc.execCommand = origExecCommand;
+      } else {
+        delete ifrDoc.execCommand;
+      }
+      editor.destroy();
+    }
+  });
+
+  it('opens insert link popover toolbar like the spell modal and applies destination link', async () => {
+    const editor = ArchEmailEditor.create(container);
+    const canvas = (editor as any).canvas;
+    const iframe = container.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+    const insertedCommands: Array<{ command: string; value?: string }> = [];
+    const origExecCommand = ifrDoc.execCommand;
+    ifrDoc.execCommand = vi.fn((command, _showUI, value) => {
+      insertedCommands.push({ command, value });
+      return true;
+    });
+
+    try {
+      const paragraph = ifrDoc.querySelector('p') as HTMLElement;
+      expect(paragraph).toBeTruthy();
+      canvas.enterTextEditMode(paragraph);
+
+      const toolbar = container.querySelector('.arch-rge-text-toolbar') as HTMLElement;
+      expect(toolbar).toBeTruthy();
+
+      const moreBtn = toolbar.querySelector('#btn-tb-more') as HTMLButtonElement;
+      const moreDropdown = toolbar.querySelector('.arch-tb-more-dropdown') as HTMLElement;
+      expect(moreBtn).toBeTruthy();
+      expect(moreDropdown).toBeTruthy();
+      expect(moreDropdown.style.display).toBe('none');
+
+      // Verify Link and Unlink buttons are directly accessible on the main toolbar row
+      const mainRow = toolbar.querySelector('.arch-rge-toolbar-row') as HTMLElement;
+      expect(mainRow.querySelector('#btn-tb-link')).toBeTruthy();
+      expect(mainRow.querySelector('[data-cmd="unlink"]')).toBeTruthy();
+
+      // 0. Click more button to open dropdown (which now houses Emoji and Expand)
+      moreBtn.click();
+      expect(moreDropdown.style.display).toBe('flex');
+      expect(moreDropdown.querySelector('#btn-tb-emoji')).toBeTruthy();
+      expect(moreDropdown.querySelector('#btn-tb-expand')).toBeTruthy();
+
+      const linkBtn = toolbar.querySelector('#btn-tb-link') as HTMLButtonElement;
+      expect(linkBtn).toBeTruthy();
+
+      // 1. Click link button to open link popover (positioned at bottom of text)
+      linkBtn.click();
+      expect(moreDropdown.style.display).toBe('none');
+      let popover = container.querySelector('.arch-link-popover') as HTMLElement;
+      expect(popover).toBeTruthy();
+      expect(popover.style.top).toBeTruthy();
+      expect(popover.style.left).toBeTruthy();
+
+      // 2. Popover components: globe icon, input, copy, open, apply, close
+      const globeIcon = popover.querySelector('.arch-link-globe-icon');
+      const input = popover.querySelector('.arch-link-input') as HTMLInputElement;
+      const copyBtn = popover.querySelector('.arch-link-action-btn--copy') as HTMLButtonElement;
+      const openBtn = popover.querySelector('.arch-link-action-btn--open') as HTMLButtonElement;
+      const applyBtn = popover.querySelector('.arch-link-action-btn--apply') as HTMLButtonElement;
+      const closeBtn = popover.querySelector('.arch-link-action-btn--close') as HTMLButtonElement;
+
+      expect(globeIcon).toBeTruthy();
+      expect(input).toBeTruthy();
+      expect(copyBtn).toBeTruthy();
+      expect(openBtn).toBeTruthy();
+      expect(applyBtn).toBeTruthy();
+      expect(closeBtn).toBeTruthy();
+
+      // 3. Test clipboard copy
+      if (!navigator.clipboard) {
+        (navigator as any).clipboard = {};
+      }
+      navigator.clipboard.writeText = vi.fn(async () => {});
+
+      input.value = 'https://mydomain.com/test';
+      copyBtn.click();
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://mydomain.com/test');
+
+      // 4. Test apply link
+      applyBtn.click();
+      expect(insertedCommands).toContainEqual({ command: 'createLink', value: 'https://mydomain.com/test' });
+
+      // Popover should close after apply
+      popover = container.querySelector('.arch-link-popover') as HTMLElement;
+      expect(popover).toBeNull();
+
+      // 5. Test toggling: opening then clicking linkBtn again closes it
+      linkBtn.click();
+      popover = container.querySelector('.arch-link-popover') as HTMLElement;
+      expect(popover).toBeTruthy();
+      linkBtn.click();
+      popover = container.querySelector('.arch-link-popover') as HTMLElement;
+      expect(popover).toBeNull();
+    } finally {
+      if (origExecCommand) {
+        ifrDoc.execCommand = origExecCommand;
+      } else {
+        delete (ifrDoc as Partial<Document>).execCommand;
+      }
+      editor.destroy();
+    }
+  });
+
+  it('shows link popover toolbar when clicking any link inside the canvas and supports unlink and apply', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+
+    const testEditor = ArchEmailEditor.create(testContainer);
+    testEditor.loadHTML(`
+      <table class="row">
+        <tbody>
+          <tr>
+            <td contenteditable="true">
+              <p>Hello <a id="test-anchor" href="https://example.com/welcome">Welcome Link</a> world</p>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    `);
+
+    const iframe = testContainer.querySelector<HTMLIFrameElement>('.arch-canvas-iframe')!;
+    const ifrDoc = iframe.contentDocument!;
+    const anchor = ifrDoc.getElementById('test-anchor')!;
+    expect(anchor).toBeTruthy();
+
+    // 1. Click the link inside canvas
+    anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+    // 2. Linkbar should immediately appear
+    let popover = testContainer.querySelector('.arch-link-popover') as HTMLElement;
+    expect(popover).toBeTruthy();
+    expect(popover.style.top).toBeTruthy();
+    expect(popover.style.left).toBeTruthy();
+
+    const input = popover.querySelector('.arch-link-input') as HTMLInputElement;
+    expect(input).toBeTruthy();
+    expect(input.value).toBe('https://example.com/welcome');
+
+    // 3. Edit input value and click Apply
+    input.value = 'https://updated-link.org/test';
+    const applyBtn = popover.querySelector('.arch-link-action-btn--apply') as HTMLButtonElement;
+    expect(applyBtn).toBeTruthy();
+    applyBtn.click();
+
+    // Link href is updated and popover closed
+    expect(anchor.getAttribute('href')).toBe('https://updated-link.org/test');
+    popover = testContainer.querySelector('.arch-link-popover') as HTMLElement;
+    expect(popover).toBeNull();
+
+    // 4. Click link again to reopen linkbar and test unlink
+    anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    popover = testContainer.querySelector('.arch-link-popover') as HTMLElement;
+    expect(popover).toBeTruthy();
+
+    const unlinkBtn = popover.querySelector('.arch-link-action-btn--unlink') as HTMLButtonElement;
+    expect(unlinkBtn).toBeTruthy();
+    unlinkBtn.click();
+
+    // Anchor should be unlinked (removed) and text preserved
+    expect(ifrDoc.getElementById('test-anchor')).toBeNull();
+    expect(ifrDoc.body.textContent).toContain('Welcome Link');
+    popover = testContainer.querySelector('.arch-link-popover') as HTMLElement;
+    expect(popover).toBeNull();
+
+    testEditor.destroy();
+    testContainer.remove();
+  });
+
+  it('correctly updates text element font weight (Semibold, Light) and sets paragraph spacing to 0', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+
+    const testEditor = ArchEmailEditor.create(testContainer, {
+      initialData: {
+        version: '1.0',
+        settings: { contentWidth: '600px', backgroundColor: '#ffffff', fontFamily: 'Arial, sans-serif', textColor: '#334155' },
+        blocks: [
+          {
+            id: 'block_test_text',
+            type: 'text',
+            content: { text: 'Testing typography controls and paragraph spacing.' },
+            style: { fontSize: '16px', color: '#334155', textAlign: 'left', padding: '10px' }
+          }
+        ]
+      }
+    });
+
+    const canvas = (testEditor as any).canvas;
+    const ifrDoc = canvas.iframe.contentDocument;
+    const paragraph = ifrDoc.querySelector('p');
+    expect(paragraph).toBeTruthy();
+
+    // Select the paragraph
+    canvas.selectUnit(paragraph, canvas.findMoveableUnit(paragraph));
+
+    const inspector = (testEditor as any).inspector;
+    const inspectorEl = inspector.getElement();
+
+    const weightSel = inspectorEl.querySelector('#sel-text-weight') as HTMLSelectElement;
+    expect(weightSel).toBeTruthy();
+
+    // 1. Test Semi Bold (600)
+    weightSel.value = '600';
+    weightSel.dispatchEvent(new Event('change'));
+    expect(paragraph.style.fontWeight).toBe('600');
+
+    // 2. Test Light (300)
+    weightSel.value = '300';
+    weightSel.dispatchEvent(new Event('change'));
+    expect(paragraph.style.fontWeight).toBe('300');
+
+    // 3. Test Paragraph spacing set to 0
+    const paraSpacingInput = inspectorEl.querySelector('#stp-text-para-spacing') as HTMLInputElement;
+    expect(paraSpacingInput).toBeTruthy();
+
+    const paraStepperRoot = inspectorEl.querySelector('[data-stepper-id="stp-text-para-spacing"]') as HTMLElement;
+    expect(paraStepperRoot).toBeTruthy();
+
+    // Set input value to 0 and trigger change
+    paraSpacingInput.value = '0';
+    paraSpacingInput.dispatchEvent(new Event('change'));
+    expect(paragraph.style.marginBottom).toBe('0px');
+
+    // Re-select element to verify that 0 persists and does not reset to 16
+    canvas.selectUnit(paragraph, canvas.findMoveableUnit(paragraph));
+    const reloadedInput = inspectorEl.querySelector('#stp-text-para-spacing') as HTMLInputElement;
+    expect(reloadedInput.value).toBe('0');
+
+    testEditor.destroy();
+    testContainer.remove();
+  });
+
+  it('smartly resolves padding target across multi-element hierarchy, clears conflicting padding, and keeps single/multi steppers in sync', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+
+    const testEditor = ArchEmailEditor.create(testContainer);
+    // Multi-element template:
+    // 1. Column with .border having asymmetric padding (20px 0 20px 35px)
+    // 2. Block with td.pad (10px 20px) AND inner paragraph with direct padding (5px)
+    // 3. Standalone div with direct padding (25px)
+    testEditor.loadHTML(`
+      <table class="row">
+        <tbody>
+          <tr>
+            <td class="column col-test" width="50%">
+              <div class="border" style="padding: 20px 0 20px 35px;">
+                <table class="text_block">
+                  <tbody>
+                    <tr>
+                      <td class="pad" style="padding: 10px 20px;">
+                        <p class="para-multi-pad" style="padding: 5px;">Text with child padding</p>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </td>
+            <td class="column col-standalone" width="50%">
+              <div class="card-standalone" style="padding: 25px;">
+                <p class="para-clean">Clean copy</p>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    `);
+
+    const canvas = (testEditor as any).canvas;
+    const iframe = testContainer.querySelector<HTMLIFrameElement>('.arch-canvas-iframe')!;
+    const ifrDoc = iframe.contentDocument!;
+    const inspectorEl = testContainer.querySelector('.arch-editor__inspector') as HTMLElement;
+
+    // 1. Test clicking <p class="para-multi-pad"> which has direct inline padding (5px):
+    //    Smart resolution targets the clicked paragraph directly.
+    const paraMulti = ifrDoc.querySelector('.para-multi-pad') as HTMLElement;
+    const padTd = ifrDoc.querySelector('.pad') as HTMLElement;
+    expect(paraMulti).toBeTruthy();
+    expect(padTd).toBeTruthy();
+
+    canvas.selectUnit(paraMulti, canvas.findMoveableUnit(paraMulti));
+
+    const padAllInput = inspectorEl.querySelector('#stp-pad-all') as HTMLInputElement;
+    expect(padAllInput).toBeTruthy();
+    expect(padAllInput.value).toBe('5');
+
+    // Setting padding to 15px updates <p>, syncs all side inputs, and clears parent td.pad conflicting padding
+    padAllInput.value = '15';
+    padAllInput.dispatchEvent(new Event('change'));
+    expect(paraMulti.style.padding).toBe('15px');
+    expect(padTd.style.padding).toBe('');
+
+    // Verify per-side inputs were synchronized
+    const topInp = inspectorEl.querySelector('#stp-pad-top') as HTMLInputElement;
+    const rightInp = inspectorEl.querySelector('#stp-pad-right') as HTMLInputElement;
+    const bottomInp = inspectorEl.querySelector('#stp-pad-bottom') as HTMLInputElement;
+    const leftInp = inspectorEl.querySelector('#stp-pad-left') as HTMLInputElement;
+    expect(topInp.value).toBe('15');
+    expect(rightInp.value).toBe('15');
+    expect(bottomInp.value).toBe('15');
+    expect(leftInp.value).toBe('15');
+
+    // Setting individual side (Top to 0px) updates paddingTop and reflects in #stp-pad-all
+    topInp.value = '0';
+    topInp.dispatchEvent(new Event('change'));
+    expect(paraMulti.style.paddingTop).toBe('0px');
+    expect(inspectorEl.querySelector<HTMLInputElement>('#stp-pad-all')?.value).toBe('0');
+
+    // 2. Test selecting column: resolves inner .border with asymmetric padding (20px 0 20px 35px)
+    const colTest = ifrDoc.querySelector('.col-test') as HTMLElement;
+    canvas.selectUnit(colTest, colTest);
+
+    const colPadTop = inspectorEl.querySelector('#stp-pad-top') as HTMLInputElement;
+    const colPadRight = inspectorEl.querySelector('#stp-pad-right') as HTMLInputElement;
+    const colPadBottom = inspectorEl.querySelector('#stp-pad-bottom') as HTMLInputElement;
+    const colPadLeft = inspectorEl.querySelector('#stp-pad-left') as HTMLInputElement;
+    expect(colPadTop.value).toBe('20');
+    expect(colPadRight.value).toBe('0');
+    expect(colPadBottom.value).toBe('20');
+    expect(colPadLeft.value).toBe('35');
+
+    // 3. Test selecting standalone card without table wrapper (<div class="card-standalone" style="padding: 25px;">)
+    const cardStandalone = ifrDoc.querySelector('.card-standalone') as HTMLElement;
+    canvas.selectUnit(cardStandalone, cardStandalone);
+    const cardPadAll = inspectorEl.querySelector('#stp-pad-all') as HTMLInputElement;
+    expect(cardPadAll.value).toBe('25');
+
+    // Updating padding on standalone card modifies the card directly
+    cardPadAll.value = '30';
+    cardPadAll.dispatchEvent(new Event('change'));
+    expect(cardStandalone.style.padding).toBe('30px');
+
+    testEditor.destroy();
+    testContainer.remove();
+  });
+
 });

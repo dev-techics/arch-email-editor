@@ -230,8 +230,109 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     ];
     editor.setSections(resetSections);
 
+    // Also verify section drop on single-cell and multi-column rows never creates extra columns
+    const dropHost = document.createElement('div');
+    document.body.appendChild(dropHost);
+    const dropEditor = ArchEmailEditor.create(dropHost);
+    dropEditor.loadHTML(`
+        <table role="presentation" width="100%" class="nl-container">
+          <tbody>
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" class="row existing-hero">
+                  <tbody>
+                    <tr>
+                      <td align="center">
+                        <table role="presentation" width="600" class="container">
+                          <tbody>
+                            <tr>
+                              <td class="hero-single-cell"><p id="hero-copy">Cleo here.</p></td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <table role="presentation" width="100%" class="row existing-2col">
+                  <tbody>
+                    <tr>
+                      <td align="center">
+                        <table role="presentation" width="600" class="row-content">
+                          <tbody>
+                            <tr>
+                              <td class="column" width="50%"><p id="col1-copy">Left</p></td>
+                              <td class="column" width="50%"><p id="col2-copy">Right</p></td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      `);
+    const canvas = (dropEditor as any).canvas;
+    const ifrDoc = canvas.iframe.contentDocument as Document;
+
+    const heroCopy = ifrDoc.getElementById('hero-copy') as HTMLElement;
+    canvas.updateDropTargetForElement(heroCopy, 100, 20);
+    canvas.executeDrop('section:header-brand-nav');
+    expect((ifrDoc.querySelector('.hero-single-cell')?.parentElement as HTMLElement).children.length).toBe(1);
+
+    const col1Copy = ifrDoc.getElementById('col1-copy') as HTMLElement;
+    canvas.updateDropTargetForElement(col1Copy, 100, 120);
+    canvas.executeDrop('section:features-2col');
+    expect((ifrDoc.querySelector('.existing-2col .row-content tr') as HTMLElement).children.length).toBe(2);
+    expect(ifrDoc.querySelector('.existing-2col td.column table.row')).toBeNull();
+    expect(ifrDoc.querySelectorAll('table.nl-container > tbody > tr > td > table.row').length).toBe(4);
+
+    dropEditor.destroy();
+    dropHost.remove();
+
     expect(editor.getSections().length).toBe(1);
     expect(container.querySelectorAll('.arch-section-card').length).toBe(1);
+
+    editor.destroy();
+  });
+
+  it('renders image thumbnails properly when a section thumbnail is an image URL', () => {
+    const editor = ArchEmailEditor.create(container);
+    editor.addSection({
+      id: 'image-thumb-section',
+      name: 'Image Thumb Section',
+      category: 'Promo',
+      thumbnail: 'https://images.unsplash.com/photo-12345?w=300',
+      html: '<table role="presentation" class="row"><tr><td>Promo</td></tr></table>'
+    });
+
+    const card = container.querySelector('[data-section-id="image-thumb-section"]');
+    expect(card).toBeTruthy();
+    const img = card?.querySelector('.arch-section-preview img');
+    expect(img).toBeTruthy();
+    expect(img?.getAttribute('src')).toBe('https://images.unsplash.com/photo-12345?w=300');
+
+    editor.destroy();
+  });
+
+  it('provides a "Clear filters" button in empty state when search finds no results', () => {
+    const editor = ArchEmailEditor.create(container);
+    const searchInput = container.querySelector<HTMLInputElement>('#arch-sections-search-input')!;
+
+    searchInput.value = 'XYZ_Non_Existent';
+    searchInput.dispatchEvent(new Event('input'));
+
+    const clearBtn = container.querySelector<HTMLButtonElement>('#btn-clear-section-filters');
+    expect(clearBtn).toBeTruthy();
+
+    clearBtn?.click();
+
+    expect(searchInput.value).toBe('');
+    const cards = container.querySelectorAll('.arch-section-card');
+    expect(cards.length).toBe(DEFAULT_PREBUILT_SECTIONS.length);
 
     editor.destroy();
   });

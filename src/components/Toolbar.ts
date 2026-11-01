@@ -98,7 +98,52 @@ export class Toolbar {
 
     this.element = document.createElement('div');
     this.element.className = 'arch-editor__toolbar';
+    if (typeof document !== 'undefined') {
+      document.addEventListener('click', this.onDocumentClick);
+      document.addEventListener('keydown', this.onKeyDown);
+    }
     this.render();
+  }
+
+  private onDocumentClick = (e: MouseEvent): void => {
+    const exportDropdown = this.element.querySelector('.arch-export-dropdown');
+    if (exportDropdown && !exportDropdown.contains(e.target as Node)) {
+      this.closeExportMenu();
+    }
+  };
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') {
+      this.closeExportMenu();
+    }
+  };
+
+  public closeExportMenu(): void {
+    const menu = this.element.querySelector<HTMLElement>('.arch-export-menu');
+    const trigger = this.element.querySelector<HTMLElement>('.arch-export-trigger-btn');
+    if (menu) {
+      menu.classList.remove('is-open');
+    }
+    if (trigger) {
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.classList.remove('is-active');
+    }
+  }
+
+  public toggleExportMenu(): void {
+    const menu = this.element.querySelector<HTMLElement>('.arch-export-menu');
+    const trigger = this.element.querySelector<HTMLElement>('.arch-export-trigger-btn');
+    if (!menu) return;
+    const isOpen = menu.classList.contains('is-open');
+    if (isOpen) {
+      this.closeExportMenu();
+    } else {
+      menu.classList.add('is-open');
+      if (trigger) {
+        trigger.setAttribute('aria-expanded', 'true');
+        trigger.classList.add('is-active');
+      }
+    }
   }
 
   public getElement(): HTMLElement {
@@ -135,6 +180,17 @@ export class Toolbar {
   public removeCustomButton(buttonId: string): void {
     this.customButtons = this.customButtons.filter((b) => b.id !== buttonId);
     this.renderCustomButtons();
+  }
+
+  public setViewport(mode: ViewportMode): void {
+    this.currentViewport = mode;
+    this.element.querySelectorAll<HTMLButtonElement>('[data-viewport]').forEach((b) => {
+      b.classList.toggle('is-active', b.getAttribute('data-viewport') === mode);
+    });
+  }
+
+  public getViewport(): ViewportMode {
+    return this.currentViewport;
   }
 
   public updateState(canUndo: boolean, canRedo: boolean, htmlBytes?: number): void {
@@ -273,30 +329,50 @@ export class Toolbar {
       </div>
       <div class="arch-editor__actions">
         ${this.actions.importHtml ? `
-        <button class="arch-btn arch-btn--import-html" type="button" title="Load a prebuilt HTML newsletter">
+        <button class="arch-btn arch-btn--import-html" type="button" title="Import HTML or JSON template">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="7 10 12 15 17 10"/>
             <line x1="12" y1="15" x2="12" y2="3"/>
           </svg>
-          <span>Import HTML</span>
+          <span>Import</span>
         </button>` : ''}
-        ${this.actions.exportJson ? `
-        <button class="arch-btn arch-btn--export-json" type="button" title="Export template as JSON schema">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/>
-            <polyline points="14 2 14 8 20 8"/>
-          </svg>
-          <span>Export JSON</span>
-        </button>` : ''}
-        ${this.actions.exportHtml ? `
-        <button class="arch-btn arch-btn--primary arch-btn--export-html" type="button" title="Export client-safe HTML">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="16 18 22 12 16 6"/>
-            <polyline points="8 6 2 12 8 18"/>
-          </svg>
-          <span>Export HTML</span>
-        </button>` : ''}
+        ${(this.actions.exportHtml || this.actions.exportJson) ? `
+        <div class="arch-export-dropdown">
+          <div class="arch-export-btn-group">
+            <button class="arch-btn arch-btn--primary arch-export-main-btn" type="button" title="Export template">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6"/>
+                <path d="m3 3 9 9"/>
+                <path d="M3 9V3h6"/>
+              </svg>
+              <span>Export</span>
+            </button>
+            <button class="arch-btn arch-btn--primary arch-export-trigger-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Export formats">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+          </div>
+          <div class="arch-export-menu">
+            ${this.actions.exportHtml ? `
+            <button class="arch-export-menu-item arch-btn--export-html" type="button" title="Export client-safe HTML">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 18 22 12 16 6"/>
+                <polyline points="8 6 2 12 8 18"/>
+              </svg>
+              <span>Export HTML</span>
+            </button>` : ''}
+            ${this.actions.exportJson ? `
+            <button class="arch-export-menu-item arch-btn--export-json" type="button" title="Export template as JSON schema">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/>
+                <polyline points="14 2 14 8 20 8"/>
+              </svg>
+              <span>Export JSON</span>
+            </button>` : ''}
+          </div>
+        </div>` : ''}
         ${this.actions.clear ? `
         <button class="arch-btn arch-btn--danger arch-btn--clear" type="button" title="Clear all blocks">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -317,9 +393,7 @@ export class Toolbar {
     this.element.querySelectorAll<HTMLButtonElement>('[data-viewport]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.getAttribute('data-viewport') as ViewportMode;
-        this.currentViewport = mode;
-        this.element.querySelectorAll('[data-viewport]').forEach((b) => b.classList.remove('is-active'));
-        btn.classList.add('is-active');
+        this.setViewport(mode);
         this.events.onViewportChange?.(mode);
       });
     });
@@ -334,21 +408,31 @@ export class Toolbar {
       this.events.onImportHtml();
     });
 
-    this.element.querySelector('.arch-btn--export-json')?.addEventListener('click', () => {
+    this.element.querySelector('.arch-export-main-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleExportMenu();
+    });
+
+    this.element.querySelector('.arch-export-trigger-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleExportMenu();
+    });
+
+    this.element.querySelector('.arch-btn--export-json')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeExportMenu();
       this.events.onExportJson();
     });
 
-    this.element.querySelector('.arch-btn--export-html')?.addEventListener('click', () => {
+    this.element.querySelector('.arch-btn--export-html')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeExportMenu();
       this.events.onExportHtml();
     });
 
     this.element.querySelector('.arch-btn--clear')?.addEventListener('click', () => {
       this.events.onClear();
     });
-  }
-
-  public getViewport(): ViewportMode {
-    return this.currentViewport;
   }
 
   /** Syncs the sidebar switcher buttons with the active position. */
@@ -362,6 +446,10 @@ export class Toolbar {
   }
 
   public destroy(): void {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('click', this.onDocumentClick);
+      document.removeEventListener('keydown', this.onKeyDown);
+    }
     this.element.remove();
   }
 }

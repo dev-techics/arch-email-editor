@@ -328,6 +328,38 @@ export class ArchEmailEditor {
    * Imports prebuilt HTML email markup, preserves its full layout losslessly,
    * and renders it directly onto the real-preview canvas iframe.
    */
+  /**
+   * Imports an email template from either raw HTML or a JSON string.
+   * Automatically parses JSON schemas or sanitizes and mounts HTML.
+   */
+  public importTemplate(content: string): void {
+    const trimmed = content.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        this.setJSON(parsed);
+        return;
+      } catch {
+        // Fall back to importHTML
+      }
+    }
+    this.importHTML(content);
+  }
+
+  /**
+   * Opens the slide-in Import sidepanel in the sidebar.
+   */
+  public openImportPanel(): void {
+    this.rightPanel?.openImportPanel();
+  }
+
+  /**
+   * Closes the slide-in Import sidepanel in the sidebar.
+   */
+  public closeImportPanel(): void {
+    this.rightPanel?.closeImportPanel();
+  }
+
   public importHTML(htmlString: string): void {
     const doc = parseHtmlToDocument(htmlString);
     this.document = doc;
@@ -502,11 +534,21 @@ export class ArchEmailEditor {
    * Switches the responsive preview and customization mode (`desktop` | `tablet` | `mobile`).
    */
   public setViewportMode(mode: ViewportMode): void {
+    this.toolbar?.setViewport(mode);
     this.canvas?.setViewportMode(mode);
     this.rightPanel?.setViewportMode(mode);
     if (this.selectedElement) {
       this.rightPanel?.update(this.document, this.selectedBlockId, this.selectedElement);
     }
+    this.options.onViewportChange?.(mode);
+    this.emit('viewportChange', mode);
+  }
+
+  /**
+   * Gets the active responsive viewport mode ('desktop' | 'tablet' | 'mobile').
+   */
+  public getViewportMode(): ViewportMode {
+    return this.canvas?.getViewportMode() || 'desktop';
   }
 
   /**
@@ -673,7 +715,7 @@ export class ArchEmailEditor {
     // 2. Initialize Toolbar
     this.toolbar = new Toolbar(
       {
-        onImportHtml: () => this.importModal?.open(this.rootElement!),
+        onImportHtml: () => this.openImportPanel(),
         onExportJson: () =>
           this.exportModal?.open(
             this.rootElement!,
@@ -757,12 +799,18 @@ export class ArchEmailEditor {
 
     this.rightPanel = new RightPanel(
       {
-        aiOptions: this.options.ai ?? {},
+        aiOptions: {
+          ...this.options.ai,
+          prompts: this.options.ai?.prompts ?? this.options.aiPrompts ?? this.options.aiSuggestions ?? this.options.ai?.suggestions,
+        },
         createAiEditorToolCallbacks: () => this.createAiEditorToolCallbacks(),
         onAddBlock: (type) => this.addBlock(type),
         onAddRowLayout: (layout) => this.addRowLayout(layout),
         onInsertSection: (section) => {
           this.insertHTML(section.html);
+        },
+        onImportTemplate: (templateCode) => {
+          this.importTemplate(templateCode);
         },
         onUploadImage: this.options.onUploadImage,
         assets: (this.options as any).assets,

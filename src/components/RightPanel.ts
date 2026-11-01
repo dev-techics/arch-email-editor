@@ -12,6 +12,7 @@ import { BlockType, RowLayoutType, ViewportMode, EmailDocument, SelectedElementI
 import type { EditorToolCallbacks } from '../ai/editorTools';
 import { Inspector, InspectorEvents } from './Inspector';
 import { PlaceholdersSidepanel } from './inspector/PlaceholdersSidepanel';
+import { ImportSidepanel } from './inspector/ImportSidepanel';
 import { getDefaultSections } from '../engine/sections';
 import { AiAssistant } from './AiAssistant';
 
@@ -25,6 +26,18 @@ export interface RightPanelEvents extends InspectorEvents {
   onInsertSection?: (section: PrebuiltSection) => void;
   onDeselect?: () => void;
   placeholders?: any;
+  onImportTemplate?: (content: string) => void;
+}
+
+function renderSectionThumbnail(thumbnail?: string, name?: string): string {
+  if (!thumbnail) {
+    return `<div class="arch-section-preview-placeholder">${escapeHtml(name || 'Section')}</div>`;
+  }
+  const trimmed = thumbnail.trim();
+  if (trimmed.startsWith('<')) {
+    return trimmed;
+  }
+  return `<img src="${escapeHtml(trimmed)}" alt="${escapeHtml(name || 'Section')}" style="max-width: 100%; max-height: 100%; object-fit: contain; display: block;" />`;
 }
 
 function escapeHtml(str: string): string {
@@ -52,6 +65,7 @@ export class RightPanel {
   private elementInspector: Inspector;
   // Template strings sidepanel (slides over the Content tab)
   private placeholdersPanel: PlaceholdersSidepanel | null = null;
+  private importPanel: ImportSidepanel | null = null;
   // AI sidepanel (slides over the Content tab)
   private aiPanel: HTMLElement | null = null;
   private aiAssistant: AiAssistant | null = null;
@@ -108,6 +122,13 @@ export class RightPanel {
     });
 
     this.render();
+
+    this.importPanel = new ImportSidepanel({
+      container: this.element,
+      onImport: (templateContent) => {
+        this.events.onImportTemplate?.(templateContent);
+      }
+    });
 
     const contentPanel = this.element.querySelector<HTMLElement>('#arch-panel-blocks');
     if (contentPanel) {
@@ -166,6 +187,22 @@ export class RightPanel {
 
   public getPlaceholders(): any[] {
     return this.placeholdersPanel?.getPlaceholders?.() ?? [];
+  }
+
+  /** Opens (or toggles) the import sidepanel in the right sidebar. */
+  public openImportPanel(): void {
+    this.element.classList.remove('is-collapsed');
+    this.closeAiPanel();
+    this.placeholdersPanel?.close();
+    if (this.importPanel?.isOpen()) {
+      this.importPanel.close();
+    } else {
+      this.importPanel?.open();
+    }
+  }
+
+  public closeImportPanel(): void {
+    this.importPanel?.close();
   }
 
   /** Opens (or toggles) the template-strings sidepanel in the right sidebar. */
@@ -253,6 +290,7 @@ export class RightPanel {
     if (this.activeTab === "blocks" && normalizedTab !== "blocks") {
       this.placeholdersPanel?.close();
       this.closeAiPanel();
+      this.importPanel?.close();
     }
 
     this.activeTab = normalizedTab;
@@ -586,12 +624,23 @@ export class RightPanel {
     });
 
     if (filtered.length === 0) {
+      const hasFilter = this.selectedCategory !== 'all' || this.searchQuery.trim().length > 0;
       catalogEl.innerHTML = `
         <div class="arch-sections-empty-state">
           <div style="font-weight: 600; font-size: 13px; color: var(--arch-text-primary); margin-bottom: 4px;">No sections found</div>
-          <div style="font-size: 12px; color: var(--arch-text-secondary); line-height: 1.5;">Try searching with different terms or selecting another category.</div>
+          <div style="font-size: 12px; color: var(--arch-text-secondary); line-height: 1.5; margin-bottom: 10px;">Try searching with different terms or selecting another category.</div>
+          ${hasFilter ? `<button type="button" class="arch-btn arch-btn--secondary" id="btn-clear-section-filters" style="font-size: 11px; padding: 4px 10px; cursor: pointer;">Clear filters</button>` : ''}
         </div>
       `;
+      catalogEl.querySelector('#btn-clear-section-filters')?.addEventListener('click', () => {
+        this.selectedCategory = 'all';
+        this.searchQuery = '';
+        const searchInput = this.element.querySelector<HTMLInputElement>('#arch-sections-search-input');
+        if (searchInput) searchInput.value = '';
+        const categorySelect = this.element.querySelector<HTMLSelectElement>('#sel-section-category');
+        if (categorySelect) categorySelect.value = 'all';
+        this.renderSectionsCatalog();
+      });
     } else {
       catalogEl.innerHTML = `
         <div class="arch-sections-grid">
@@ -600,7 +649,7 @@ export class RightPanel {
               (s) => `
             <div class="arch-section-card" data-section-id="${escapeHtml(s.id)}" draggable="true" title="${escapeHtml(s.description || s.name)}">
               <div class="arch-section-preview">
-                ${s.thumbnail ? s.thumbnail : `<div class="arch-section-preview-placeholder">${escapeHtml(s.name)}</div>`}
+                ${renderSectionThumbnail(s.thumbnail, s.name)}
               </div>
               <div class="arch-section-footer-row">
                 <div class="arch-section-title-wrap">
@@ -684,6 +733,8 @@ export class RightPanel {
 
   public destroy(): void {
     this.closeAiPanel();
+    this.placeholdersPanel?.close();
+    this.importPanel?.destroy();
     this.elementInspector.destroy();
     this.documentInspector.destroy();
     this.element.remove();

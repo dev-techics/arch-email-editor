@@ -148,6 +148,89 @@ describe('UI Customization: Topbar Buttons & Canvas Selection HUD', () => {
     customContainer.remove();
   });
 
+  it('renders unified Export split dropdown button and toggles menu on click', () => {
+    const exportDropdown = container.querySelector<HTMLElement>('.arch-export-dropdown');
+    expect(exportDropdown).not.toBeNull();
+
+    const mainBtn = exportDropdown?.querySelector<HTMLButtonElement>('.arch-export-main-btn');
+    const triggerBtn = exportDropdown?.querySelector<HTMLButtonElement>('.arch-export-trigger-btn');
+    const exportMenu = exportDropdown?.querySelector<HTMLElement>('.arch-export-menu');
+
+    expect(mainBtn).not.toBeNull();
+    expect(triggerBtn).not.toBeNull();
+    expect(exportMenu).not.toBeNull();
+    expect(exportMenu?.classList.contains('is-open')).toBe(false);
+
+    // 1. Click main button toggles dropdown
+    mainBtn?.click();
+    expect(exportMenu?.classList.contains('is-open')).toBe(true);
+    expect(triggerBtn?.classList.contains('is-active')).toBe(true);
+
+    // 2. Click trigger button toggles dropdown closed
+    triggerBtn?.click();
+    expect(exportMenu?.classList.contains('is-open')).toBe(false);
+    expect(triggerBtn?.classList.contains('is-active')).toBe(false);
+
+    // 3. Open dropdown and click outside closes it
+    mainBtn?.click();
+    expect(exportMenu?.classList.contains('is-open')).toBe(true);
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(exportMenu?.classList.contains('is-open')).toBe(false);
+
+    // 4. Dropdown options for Export HTML and Export JSON exist
+    const htmlItem = exportMenu?.querySelector<HTMLButtonElement>('.arch-btn--export-html');
+    const jsonItem = exportMenu?.querySelector<HTMLButtonElement>('.arch-btn--export-json');
+    expect(htmlItem).not.toBeNull();
+    expect(jsonItem).not.toBeNull();
+    expect(htmlItem?.textContent?.trim()).toBe('Export HTML');
+    expect(jsonItem?.textContent?.trim()).toBe('Export JSON');
+
+    // 5. Clicking an option closes dropdown
+    mainBtn?.click();
+    expect(exportMenu?.classList.contains('is-open')).toBe(true);
+    htmlItem?.click();
+    expect(exportMenu?.classList.contains('is-open')).toBe(false);
+  });
+
+  it('opens slide-in Import sidepanel on Import button click with drag-drop and code paste', () => {
+    const importBtn = container.querySelector<HTMLButtonElement>('.arch-btn--import-html');
+    expect(importBtn).not.toBeNull();
+    expect(importBtn?.textContent?.trim()).toBe('Import');
+
+    // 1. Click Import button to open sidepanel
+    importBtn?.click();
+
+    const importPanel = container.querySelector<HTMLElement>('.arch-import-sidepanel');
+    expect(importPanel).not.toBeNull();
+    expect(importPanel?.classList.contains('is-open')).toBe(true);
+
+    // 2. Check header, dropzone, and paste textarea
+    const title = importPanel?.querySelector('.arch-prop-title');
+    const dropzone = importPanel?.querySelector('.arch-import-dropzone');
+    const textarea = importPanel?.querySelector<HTMLTextAreaElement>('#arch-import-textarea');
+    const submitBtn = importPanel?.querySelector<HTMLButtonElement>('#btn-import-submit');
+    const closeBtn = importPanel?.querySelector<HTMLButtonElement>('#btn-import-close');
+
+    expect(title?.textContent).toBe('Import Template');
+    expect(dropzone).not.toBeNull();
+    expect(textarea).not.toBeNull();
+    expect(submitBtn).not.toBeNull();
+
+    // 3. Test pasting and importing valid HTML
+    if (textarea && submitBtn) {
+      textarea.value = '<table id="imported-test-table"><tr><td>Imported Content</td></tr></table>';
+      submitBtn.click();
+    }
+
+    expect(editor.getHTML()).toContain('imported-test-table');
+
+    // 4. Test close button closes panel
+    importBtn?.click();
+    expect(importPanel?.classList.contains('is-open')).toBe(true);
+    closeBtn?.click();
+    expect(importPanel?.classList.contains('is-open')).toBe(false);
+  });
+
   it('renders image preview box and removes replace/effects buttons when image is selected', () => {
     const iframe = container.querySelector<HTMLIFrameElement>('.arch-canvas-iframe');
     const ifrDoc = iframe?.contentDocument || iframe?.contentWindow?.document;
@@ -301,6 +384,106 @@ describe('UI Customization: Topbar Buttons & Canvas Selection HUD', () => {
     padAllInput!.value = '35';
     padAllInput!.dispatchEvent(new Event('change'));
     expect(rowContent.style.padding).toBe('35px');
+
+    // Row sidebar should also have Column properties section
+    expect(labels).toContain('Column properties');
+    const rowColPadInp = container.querySelector<HTMLInputElement>('#stp-subcol-pad');
+    expect(rowColPadInp).toBeTruthy();
+    rowColPadInp!.value = '16';
+    rowColPadInp!.dispatchEvent(new Event('change'));
+    const col1 = rowEl.querySelector<HTMLElement>('.column-1')!;
+    expect(col1.style.padding).toBe('16px');
+  });
+
+  it('renders dedicated COLUMN PROPERTIES sidebar and handles column styles smartly', () => {
+    const iframe = container.querySelector<HTMLIFrameElement>('.arch-canvas-iframe');
+    const ifrDoc = iframe?.contentDocument || iframe?.contentWindow?.document;
+    expect(ifrDoc).toBeDefined();
+
+    const rowHtml = `
+      <table class="row" width="100%" border="0" cellpadding="0" cellspacing="0" role="presentation" style="background-color: #ffffff;">
+        <tbody>
+          <tr>
+            <td>
+              <table class="row-content" width="600" border="0" cellpadding="0" cellspacing="0" role="presentation">
+                <tbody>
+                  <tr>
+                    <td class="column column-1" width="50%" style="vertical-align: top; background-color: #ffffff;">
+                      <p>Col 1 Content</p>
+                    </td>
+                    <td class="column column-2" width="50%" style="vertical-align: top; background-color: #f8fafc;">
+                      <p>Col 2 Content</p>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+    ifrDoc!.body.innerHTML = rowHtml;
+
+    const rowEl = ifrDoc!.body.querySelector<HTMLElement>('table.row')!;
+    const col1El = rowEl.querySelector<HTMLElement>('.column-1')!;
+    const col2El = rowEl.querySelector<HTMLElement>('.column-2')!;
+
+    // Select the first column directly
+    (editor as any).canvas.selectUnit(col1El, col1El);
+
+    // Inspector title should say COLUMN PROPERTIES
+    const propTitle = container.querySelector('.arch-prop-title');
+    expect(propTitle?.textContent).toBe('COLUMN PROPERTIES');
+
+    // Accordion should say COLUMN OPTIONS
+    const optHeader = container.querySelector('#hdr-block-options span');
+    expect(optHeader?.textContent).toBe('COLUMN OPTIONS');
+
+    // Should render column labels
+    const labels = Array.from(container.querySelectorAll('#inspector-element-fields .arch-rge-label')).map(
+      (l) => l.textContent?.trim()
+    );
+    expect(labels).toContain('Column background');
+    expect(labels).toContain('Column padding');
+    expect(labels).toContain('Column border');
+    expect(labels).toContain('Vertical align');
+
+    // Test Column Background Color change
+    const colBgHex = container.querySelector<HTMLInputElement>('#txt-col-bg')!;
+    expect(colBgHex).toBeTruthy();
+    colBgHex.value = '#e0e7ff';
+    colBgHex.dispatchEvent(new Event('change'));
+    expect(col1El.style.backgroundColor).toBe('rgb(224, 231, 255)');
+
+    // Test Column Padding change
+    const colPadInp = container.querySelector<HTMLInputElement>('#stp-col-pad')!;
+    expect(colPadInp).toBeTruthy();
+    colPadInp.value = '24';
+    colPadInp.dispatchEvent(new Event('change'));
+    expect(col1El.style.padding).toBe('24px');
+
+    // Test Vertical Align change
+    const midBtn = container.querySelector<HTMLButtonElement>('.grp-col-valign [data-col-valign="middle"]')!;
+    expect(midBtn).toBeTruthy();
+    midBtn.click();
+    expect(col1El.style.verticalAlign).toBe('middle');
+
+    // Test Sibling Column Switcher
+    const switchCol2Btn = container.querySelector<HTMLButtonElement>('[data-switch-col="1"]')!;
+    expect(switchCol2Btn).toBeTruthy();
+    switchCol2Btn.click();
+
+    // Now Column 2 should be active in inspector
+    expect((editor as any).canvas.activeMoveableUnit).toBe(col2El);
+
+    // Test "Select Row" parent navigation button
+    const selectRowBtn = container.querySelector<HTMLButtonElement>('#btn-col-select-row')!;
+    expect(selectRowBtn).toBeTruthy();
+    selectRowBtn.click();
+
+    // Inspector should now be back on ROW PROPERTIES
+    const backRowTitle = container.querySelector('.arch-prop-title');
+    expect(backRowTitle?.textContent).toBe('ROW PROPERTIES');
   });
 
 });
