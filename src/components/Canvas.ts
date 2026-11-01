@@ -2893,6 +2893,38 @@ private zoomLevel: number = 1;
         this.onStructureChanged();
       });
 
+      // Emoji picker (emoji-picker-element web component, lazy-loaded on first open)
+      let emojiPopover: HTMLDivElement | null = null;
+      textToolbar.querySelector('#btn-tb-emoji')?.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (emojiPopover) {
+          emojiPopover.remove();
+          emojiPopover = null;
+          return;
+        }
+        saveSelection();
+        await import('emoji-picker-element');
+        const popover = document.createElement('div');
+        popover.className = 'arch-emoji-popover';
+        const picker = document.createElement('emoji-picker');
+        picker.classList.add('light');
+        picker.addEventListener('emoji-click', (ev) => {
+          const unicode = ev.detail.unicode;
+          if (!unicode) return;
+          editableHost.focus();
+          restoreSelection();
+          ifrDoc.execCommand('insertText', false, unicode);
+          saveSelection();
+          this.onStructureChanged();
+        });
+        popover.appendChild(picker);
+        // Let the picker's search box receive focus (the toolbar suppresses mousedown below)
+        popover.addEventListener('mousedown', (ev) => ev.stopPropagation());
+        popover.addEventListener('click', (ev) => ev.stopPropagation());
+        textToolbar.appendChild(popover);
+        emojiPopover = popover;
+      });
+
       // Prevent clicking buttons in the toolbar from blurring the iframe or dropping the active text selection
       textToolbar.addEventListener('mousedown', (e) => {
         e.preventDefault();
