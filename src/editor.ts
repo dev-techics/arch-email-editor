@@ -40,6 +40,7 @@ import { RightPanel } from './components/RightPanel';
 import { ImportModal } from './components/ImportModal';
 import { ExportModal } from './components/ExportModal';
 import { HistoryManager } from './engine/history';
+import { sanitizeEmailHtml } from './engine/sanitize';
 import { addCustomSpellingWords, addWordToWorkspace, getWorkspaceWords, ignoreSpellingWord, getSpellingSuggestions, isSpelledCorrectly } from './engine/spellcheck';
 import type { EditorToolCallbacks } from './ai/editorTools';
 
@@ -289,30 +290,58 @@ export class ArchEmailEditor {
   public createAiEditorToolCallbacks(): EditorToolCallbacks {
     const selectionToken = String(this.selectionRevision);
     const selectionInfo = this.selectedElement;
-    let targetElement = selectionInfo?.element ?? null;
+    const canvasSelected = this.canvas?.getSelectedElement() ?? this.canvas?.getActiveMoveableUnit() ?? null;
+    let targetElement = selectionInfo?.element ?? canvasSelected ?? null;
 
     return {
-      getEmailContext: () => JSON.stringify({
-        html: this.getHTML(),
-        selectedHtml: targetElement?.outerHTML ?? null,
-        selectedText: this.selectedElement?.element === targetElement
-          ? this.selectedElement.text
-          : selectionInfo?.text ?? null,
-        selectedType: this.selectedElement?.element === targetElement
-          ? this.selectedElement.type
-          : selectionInfo?.type ?? null,
-        selectionToken,
-      }),
+      getEmailContext: () => {
+        const cSelected = this.canvas?.getSelectedElement();
+        const cUnit = this.canvas?.getActiveMoveableUnit();
+        const currentTarget =
+          (this.selectedElement?.element && this.selectedElement.element.isConnected ? this.selectedElement.element : null) ||
+          (cSelected && cSelected.isConnected ? cSelected : null) ||
+          (cUnit && cUnit.isConnected ? cUnit : null) ||
+          targetElement;
+
+        const currentType =
+          this.selectedElement?.type ||
+          (currentTarget ? currentTarget.tagName.toLowerCase() : null);
+
+        const currentText =
+          this.selectedElement?.text ||
+          (currentTarget ? (currentTarget.textContent || '').trim() : null);
+
+        const currentToken = String(this.selectionRevision);
+
+        return JSON.stringify({
+          html: this.getHTML(),
+          selectedHtml: currentTarget?.outerHTML ?? null,
+          selectedText: currentText ?? null,
+          selectedType: currentType ?? null,
+          selectionToken: currentToken,
+        });
+      },
       replaceSelectedElement: async ({ selectionToken: requestedToken, html }) => {
         if (this.options.readOnly) throw new Error('Cannot modify a read-only editor');
         if (requestedToken !== selectionToken || requestedToken !== String(this.selectionRevision)) {
           throw new Error('Selection changed; selected element target is stale');
         }
-        if (!targetElement || !this.canvas) throw new Error('No selected element to replace');
+        const cSelected = this.canvas?.getSelectedElement();
+        const cUnit = this.canvas?.getActiveMoveableUnit();
+        const toReplace =
+          (this.selectedElement?.element && this.selectedElement.element.isConnected ? this.selectedElement.element : null) ||
+          (cSelected && cSelected.isConnected ? cSelected : null) ||
+          (cUnit && cUnit.isConnected ? cUnit : null) ||
+          targetElement;
+
+        if (!toReplace || !this.canvas) throw new Error('No selected element to replace');
 
         this.suppressSelectionRevision = true;
         try {
-          targetElement = this.canvas.replaceSelectedElement(targetElement, html);
+          targetElement = this.canvas.replaceSelectedElement(toReplace, html);
+          if (this.selectedElement) {
+            this.selectedElement.element = targetElement;
+          }
         } finally {
           this.suppressSelectionRevision = false;
         }
@@ -320,6 +349,19 @@ export class ArchEmailEditor {
       replaceEmailHtml: async (html) => {
         if (this.options.readOnly) throw new Error('Cannot modify a read-only editor');
         this.importHTML(html);
+      },
+      addSection: async (section) => {
+        this.addSection(section);
+      },
+      insertSection: async (section) => {
+        if (this.options.readOnly) throw new Error('Cannot modify a read-only editor');
+        this.addSection(section);
+        if (section.html) {
+          this.insertHTML(section.html);
+        } else {
+          const html = await this.resolveSectionHtml(section);
+          if (html) this.insertHTML(html);
+        }
       },
     };
   }
@@ -362,6 +404,7 @@ export class ArchEmailEditor {
 
   public importHTML(htmlString: string): void {
     const doc = parseHtmlToDocument(htmlString);
+    doc.isImported = true;
     this.document = doc;
     this.selectedBlockId = null;
     this.selectedElement = null;
@@ -369,6 +412,16 @@ export class ArchEmailEditor {
     this.updateViews(true);
     this.recordHistory();
     this.emit('change', this.getJSON());
+  }
+
+  /**
+   * Checks whether the current document was loaded from an imported HTML template.
+   */
+  public isImportedTemplate(): boolean {
+    return Boolean(
+      this.document.isImported ||
+      (this.document.rawHtml && (!this.document.blocks || this.document.blocks.length === 0))
+    );
   }
 
   /**
@@ -413,6 +466,22 @@ export class ArchEmailEditor {
    */
   public getTemplateName(): string {
     return this.toolbar?.getTemplateName() || this.options.templateName || 'Arch Email Editor';
+  }
+
+  /**
+   * Toggles Free Text Edit Mode (Word / CKEditor mode).
+   * When enabled, content dragging, row/column/section sorting, displacement, and container selection
+   * are disabled. Clicking anywhere on text directly places the caret and allows typing freely.
+   */
+  public togglePenEditMode(enable?: boolean): boolean {
+    return this.canvas ? this.canvas.togglePenEditMode(enable) : false;
+  }
+
+  /**
+   * Returns whether Free Text Edit Mode (Pen mode) is currently active.
+   */
+  public isPenEditMode(): boolean {
+    return this.canvas ? this.canvas.isPenModeActive() : false;
   }
 
   /**
@@ -469,6 +538,85 @@ export class ArchEmailEditor {
    */
   public removeSection(id: string): void {
     this.rightPanel?.removeSection(id);
+  }
+
+  /**
+   * Resolves and returns the full email-safe HTML for a modular section.
+   * If the section's HTML is already populated, returns it immediately.
+   * If it was loaded from a directory path without inline HTML, it fetches and sanitizes index.html.
+   */
+  public async resolveSectionHtml(section: PrebuiltSection): Promise<string> {
+    if (section.html && section.html.trim().length > 0) {
+      return section.html;
+    }
+
+    const basePath = section.basePath || this.options.sectionsPath;
+    if (!basePath) {
+      return section.html || '';
+    }
+
+    const folder = section.folder || section.id;
+    const url = `${basePath.replace(/\/$/, '')}/${folder}/index.html`;
+
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      }
+      const rawText = await res.text();
+      const sanitized = sanitizeEmailHtml(rawText);
+      section.html = sanitized;
+      return sanitized;
+    } catch (err) {
+      console.warn(`[ArchEmailEditor] Failed to fetch section HTML from ${url}:`, err);
+      return section.html || '';
+    }
+  }
+
+  /**
+   * Loads modular prebuilt/custom sections from a directory path containing sections.json.
+   * Fetches `${path}/sections.json` and registers all sections in the catalog.
+   */
+  public async loadSectionsFromPath(path: string): Promise<PrebuiltSection[]> {
+    const cleanPath = path.replace(/\/$/, '');
+    const manifestUrl = `${cleanPath}/sections.json`;
+
+    const res = await fetch(manifestUrl);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch sections manifest from ${manifestUrl}: HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const rawList: any[] = Array.isArray(data) ? data : Array.isArray(data?.sections) ? data.sections : [];
+
+    const loadedSections: PrebuiltSection[] = rawList.map((item, idx) => {
+      const id = String(item.id || item.folder || `section-${idx + 1}`);
+      const folder = String(item.folder || id);
+      const name = String(item.name || id);
+      const category = String(item.category || 'General');
+      const description = item.description ? String(item.description) : undefined;
+      let thumbnail = item.thumbnail ? String(item.thumbnail) : undefined;
+
+      // If thumbnail is a relative image path (e.g. "thumbnail.png" or "thumbnail.svg")
+      if (thumbnail && !thumbnail.trim().startsWith('<') && !/^(https?:\/\/|\/|data:)/i.test(thumbnail)) {
+        thumbnail = `${cleanPath}/${folder}/${thumbnail.replace(/^\.\//, '')}`;
+      }
+
+      return {
+        id,
+        folder,
+        name,
+        category,
+        description,
+        thumbnail,
+        html: typeof item.html === 'string' ? item.html : '',
+        basePath: cleanPath
+      };
+    });
+
+    // Replace the current modular sections in the right panel
+    this.rightPanel?.setSections(loadedSections);
+    return loadedSections;
   }
 
   /**
@@ -782,6 +930,7 @@ export class ArchEmailEditor {
       onMoveBlock: (id, dir) => this.moveBlock(id, dir),
       onRemoveBlock: (id) => this.removeBlock(id),
       onResolveSection: (id) => this.getSectionById(id),
+      onResolveSectionHtml: (section) => this.resolveSectionHtml(section),
       onUndo: () => this.undo(),
       onRedo: () => this.redo(),
       onToggleSidebar: () => this.rightPanel?.toggleCollapsed() ?? false,
@@ -806,8 +955,20 @@ export class ArchEmailEditor {
         createAiEditorToolCallbacks: () => this.createAiEditorToolCallbacks(),
         onAddBlock: (type) => this.addBlock(type),
         onAddRowLayout: (layout) => this.addRowLayout(layout),
+        onPreloadSection: (section) => {
+          this.resolveSectionHtml(section).catch(() => {});
+        },
+        onResolveSectionHtml: (section) => this.resolveSectionHtml(section),
         onInsertSection: (section) => {
-          this.insertHTML(section.html);
+          if (section.html && section.html.trim().length > 0) {
+            this.insertHTML(section.html);
+          } else {
+            this.resolveSectionHtml(section).then((html) => {
+              if (html) {
+                this.insertHTML(html);
+              }
+            });
+          }
         },
         onImportTemplate: (templateCode) => {
           this.importTemplate(templateCode);
@@ -819,8 +980,16 @@ export class ArchEmailEditor {
         onRemoveImage: this.options.onRemoveImage,
         onChange: (isDocumentSetting?: boolean) => {
           if (isDocumentSetting) {
-            this.document.rawHtml = compileToEmailHtml({ ...this.document, rawHtml: undefined });
-            this.updateViews(true);
+            if (this.isImportedTemplate() && this.canvas && this.document.rawHtml) {
+              const clean = this.canvas.syncCleanHtml();
+              if (clean) {
+                this.document.rawHtml = clean;
+              }
+              this.updateViews(false);
+            } else {
+              this.document.rawHtml = compileToEmailHtml({ ...this.document, rawHtml: undefined });
+              this.updateViews(true);
+            }
             this.recordHistory();
             this.emit('change', this.getJSON());
           } else if (this.canvas) {
@@ -849,6 +1018,12 @@ export class ArchEmailEditor {
     if (this.options.readOnly) {
       this.canvas.setReadOnly(true);
       this.rightPanel.setReadOnly(true);
+    }
+
+    if (this.options.sectionsPath) {
+      this.loadSectionsFromPath(this.options.sectionsPath).catch((err) => {
+        console.warn('[ArchEmailEditor] Failed to load sections from sectionsPath:', err);
+      });
     }
 
     // 5. Assemble DOM Hierarchy: Canvas (left/main) + Right Panel (right)
@@ -899,6 +1074,9 @@ export class ArchEmailEditor {
     this.selectedElement = null;
     const block = id ? this.document.blocks.find((b) => b.id === id) || null : null;
     this.emit('select', block);
+    if (id) {
+      this.rightPanel?.setActiveTab('blocks');
+    }
     this.rightPanel?.update(this.document, id, null);
   }
 
@@ -911,6 +1089,9 @@ export class ArchEmailEditor {
     }
     this.selectedElement = info;
     this.selectedBlockId = null;
+    if (info) {
+      this.rightPanel?.setActiveTab('blocks');
+    }
     this.rightPanel?.update(this.document, null, info);
   }
 

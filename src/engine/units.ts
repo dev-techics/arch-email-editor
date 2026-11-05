@@ -904,7 +904,12 @@ export function isEditableTextHost(el: HTMLElement): boolean {
   if (!el || !el.tagName) return false;
   if (isEditorHelperNode(el)) return false;
   const editableAncestor = el.parentElement?.closest<HTMLElement>('[contenteditable="true"]');
-  if (editableAncestor && isMixedTextHost(editableAncestor)) return false;
+  if (editableAncestor && (isMixedTextHost(editableAncestor) || editableAncestor.tagName.toLowerCase() === 'p')) return false;
+
+  // Never make an element editable if it is inside an existing paragraph or heading host
+  if (el.parentElement?.closest('p, h1, h2, h3, h4, h5, h6, blockquote')) {
+    return false;
+  }
 
   const tag = el.tagName.toLowerCase();
 
@@ -921,7 +926,7 @@ export function isEditableTextHost(el: HTMLElement): boolean {
   }
 
   // Never make an element contenteditable if it contains an <img> or <table/ul/ol/hr>
-  if (el.querySelector('img, table, ul, ol, hr')) {
+  if (el.querySelector('img, table, hr')) {
     return false;
   }
 
@@ -986,6 +991,219 @@ function isMixedTextHost(el: HTMLElement): boolean {
  * searching both upward and downward so clicking button padding (`<span class="button">`) or an
  * inner `<a href="...">` inside an `<h1>`/`<p>` always finds the editable text host!
  */
+export function isMultiParagraphHost(el: HTMLElement): boolean {
+  if (!el || !el.tagName) return false;
+  if (isEditorHelperNode(el)) return false;
+
+  const tag = el.tagName.toLowerCase();
+  if (tag !== 'div' && tag !== 'td' && tag !== 'th' && tag !== 'section') {
+    return false;
+  }
+
+  if (
+    isDividerComponent(el) ||
+    isSpacerComponent(el) ||
+    isSocialStripComponent(el) ||
+    isButtonComponent(el) ||
+    isGutterCell(el)
+  ) {
+    return false;
+  }
+
+  if (el.querySelector('table, img, hr')) {
+    return false;
+  }
+
+  const textBlocks = el.querySelectorAll('p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote');
+  if (textBlocks.length < 2) {
+    return false;
+  }
+
+  for (let i = 0; i < el.children.length; i++) {
+    const child = el.children[i] as HTMLElement;
+    const childTag = child.tagName?.toLowerCase();
+    if (childTag === 'div' || childTag === 'section') {
+      const childBlocks = child.querySelectorAll('p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote');
+      if (childBlocks.length >= 2 && !child.querySelector('table, img, hr')) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Sanitizes pasted clipboard HTML and plain text for insertion into an email template.
+ * Strips all foreign inline styles (colors, font families, font sizes, background boxes),
+ * classes, ids, MSO tags, and Google Docs wrapper elements so pasted content seamlessly
+ * inherits the email template's typography and styles.
+ */
+export function cleanPastedContent(
+  rawHtml: string | undefined | null,
+  rawText: string | undefined | null,
+  targetHost?: HTMLElement | null
+): { content: string; isHtml: boolean } {
+  const html = rawHtml ? rawHtml.trim() : '';
+  const text = rawText ? rawText.trim() : '';
+
+  if (!html && !text) {
+    return { content: '', isHtml: false };
+  }
+
+  if (!html) {
+    if (text.includes('\n\n')) {
+      const paragraphs = text
+        .split(/\r?\n\r?\n+/)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0)
+        .map((p) => `<p style="margin: 0; margin-bottom: 16px;">${escapeHtml(p).replace(/\r?\n/g, '<br>')}</p>`)
+        .join('');
+      return { content: paragraphs, isHtml: true };
+    }
+    return { content: text, isHtml: false };
+  }
+
+  let cleaned = html
+    .replace(/<!--[\s\S]*?-->/gi, '')
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<xml[^>]*>[\s\S]*?<\/xml>/gi, '')
+    .replace(/<\/?(?:meta|link|title)[^>]*>/gi, '');
+
+  let container: HTMLElement;
+  if (typeof DOMParser !== 'undefined') {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(cleaned, 'text/html');
+    container = doc.body;
+  } else if (typeof document !== 'undefined') {
+    container = document.createElement('div');
+    container.innerHTML = cleaned;
+  } else {
+    return { content: text, isHtml: false };
+  }
+
+  const allElements = Array.from(container.querySelectorAll<HTMLElement>('*'));
+  for (const el of allElements) {
+    const tag = el.tagName.toLowerCase();
+    const styleAttr = el.getAttribute('style') || '';
+    const styleLower = styleAttr.toLowerCase();
+
+    if (
+      (tag === 'b' || tag === 'strong') &&
+      (styleLower.includes('font-weight: normal') ||
+        styleLower.includes('font-weight:normal') ||
+        styleLower.includes('font-weight: 400') ||
+        styleLower.includes('font-weight:400'))
+    ) {
+      unwrapNode(el);
+      continue;
+    }
+
+    if (tag === 'span') {
+      const isBold = /font-weight\s*:\s*(?:bold|[7-9]00)/i.test(styleAttr);
+      const isItalic = /font-style\s*:\s*italic/i.test(styleAttr);
+      const isUnderline = /text-decoration(?:-line)?\s*:\s*underline/i.test(styleAttr);
+
+      if (isBold && !isItalic && !isUnderline) {
+        const strong = container.ownerDocument.createElement('strong');
+        strong.innerHTML = el.innerHTML;
+        el.replaceWith(strong);
+        continue;
+      }
+      if (isItalic && !isBold && !isUnderline) {
+        const em = container.ownerDocument.createElement('em');
+        em.innerHTML = el.innerHTML;
+        el.replaceWith(em);
+        continue;
+      }
+      if (isUnderline && !isBold && !isItalic) {
+        const u = container.ownerDocument.createElement('u');
+        u.innerHTML = el.innerHTML;
+        el.replaceWith(u);
+        continue;
+      }
+    }
+  }
+
+  const remaining = Array.from(container.querySelectorAll<HTMLElement>('*'));
+  for (const el of remaining) {
+    if (!el.parentNode) continue;
+    const tag = el.tagName.toLowerCase();
+
+    if (tag === 'font') {
+      unwrapNode(el);
+      continue;
+    }
+
+    const attrNames = Array.from(el.attributes).map((a) => a.name);
+    for (const name of attrNames) {
+      if (tag === 'a' && (name === 'href' || name === 'target' || name === 'rel')) {
+        if (name === 'href') {
+          const val = el.getAttribute('href') || '';
+          if (val.trim().toLowerCase().startsWith('javascript:')) {
+            el.removeAttribute('href');
+          }
+        }
+        continue;
+      }
+      if (tag === 'img' && (name === 'src' || name === 'alt' || name === 'width' || name === 'height')) {
+        continue;
+      }
+      el.removeAttribute(name);
+    }
+
+    if (tag === 'span' && el.attributes.length === 0) {
+      unwrapNode(el);
+      continue;
+    }
+
+    if (tag === 'div' && el.attributes.length === 0) {
+      const hasBlockDescendants = el.querySelector('p, h1, h2, h3, h4, h5, h6, ul, ol, table, div');
+      if (!hasBlockDescendants) {
+        const p = container.ownerDocument.createElement('p');
+        p.setAttribute('style', 'margin: 0; margin-bottom: 16px;');
+        p.innerHTML = el.innerHTML;
+        el.replaceWith(p);
+      }
+    }
+  }
+
+  const isLeafParagraphOrHeading = targetHost && /^(p|h[1-6]|span|a|li)$/i.test(targetHost.tagName);
+  if (
+    isLeafParagraphOrHeading &&
+    container.children.length === 1 &&
+    container.firstElementChild?.tagName.toLowerCase() === 'p'
+  ) {
+    return { content: container.firstElementChild.innerHTML.trim(), isHtml: true };
+  }
+
+  const finalHtml = container.innerHTML.trim();
+  if (!finalHtml) {
+    return { content: text, isHtml: false };
+  }
+
+  return { content: finalHtml, isHtml: true };
+}
+
+function unwrapNode(el: HTMLElement): void {
+  const parent = el.parentNode;
+  if (!parent) return;
+  while (el.firstChild) {
+    parent.insertBefore(el.firstChild, el);
+  }
+  parent.removeChild(el);
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function findEditableTextHost(target: HTMLElement | null, unit?: HTMLElement | null): HTMLElement | null {
   if (target) {
     if (target.getAttribute('contenteditable') === 'true') return target;

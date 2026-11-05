@@ -11,7 +11,9 @@ import {
   renderStepper,
   bindStepper,
   renderColorPicker,
-  bindColorPicker
+  bindColorPicker,
+  renderVerticalAlignment,
+  bindVerticalAlignment
 } from './InspectorControls';
 
 export interface ColumnInspectorEvents {
@@ -153,11 +155,7 @@ export class ColumnInspector {
       <!-- Vertical Alignment -->
       <div class="arch-rge-row">
         <label class="arch-rge-label">Vertical align</label>
-        <div class="arch-segmented-group grp-col-valign">
-          <button type="button" class="arch-segmented-btn ${vAlign === 'top' ? 'is-active' : ''}" data-col-valign="top">Top</button>
-          <button type="button" class="arch-segmented-btn ${vAlign === 'middle' ? 'is-active' : ''}" data-col-valign="middle">Middle</button>
-          <button type="button" class="arch-segmented-btn ${vAlign === 'bottom' ? 'is-active' : ''}" data-col-valign="bottom">Bottom</button>
-        </div>
+        ${renderVerticalAlignment('grp-col-valign', vAlign, 'data-col-valign')}
       </div>
     `;
 
@@ -250,15 +248,10 @@ export class ColumnInspector {
     });
 
     // 6. Vertical Alignment
-    const vAlignBtns = container.querySelectorAll<HTMLButtonElement>('.grp-col-valign button');
-    vAlignBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const val = btn.getAttribute('data-col-valign') || 'top';
-        vAlignBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
-        targetCol.style.verticalAlign = val;
-        targetCol.setAttribute('valign', val);
-        this.events.onChange();
-      });
-    });
+    bindVerticalAlignment(container, 'grp-col-valign', (val) => {
+      targetCol.style.verticalAlign = val;
+      targetCol.setAttribute('valign', val);
+      this.events.onChange();
+    }, 'data-col-valign');
   }
 }

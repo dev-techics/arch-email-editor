@@ -52,6 +52,10 @@ export function normalizeDocument(doc?: any): EmailDocument {
       contentBackgroundColor: typeof settings.contentBackgroundColor === 'string' ? settings.contentBackgroundColor : '#ffffff',
       fontFamily: typeof settings.fontFamily === 'string' ? settings.fontFamily : 'Arial, sans-serif',
       textColor: typeof settings.textColor === 'string' ? settings.textColor : '#334155',
+      linkColor: typeof settings.linkColor === 'string' ? settings.linkColor : undefined,
+      fontWeight: typeof settings.fontWeight === 'string' ? settings.fontWeight : undefined,
+      lineHeight: typeof settings.lineHeight === 'string' ? settings.lineHeight : undefined,
+      letterSpacing: typeof settings.letterSpacing === 'string' ? settings.letterSpacing : undefined,
       preheader: typeof settings.preheader === 'string' ? settings.preheader : undefined
     },
     blocks: Array.isArray(doc.blocks) ? doc.blocks : []
@@ -61,6 +65,10 @@ export function normalizeDocument(doc?: any): EmailDocument {
     normalized.rawHtml = doc.rawHtml;
   } else if (normalized.blocks.length > 0) {
     normalized.rawHtml = compileBlocksToHtml(normalized);
+  }
+
+  if (doc.isImported) {
+    normalized.isImported = true;
   }
 
   return normalized;
@@ -415,6 +423,12 @@ export function compileBlocksToHtml(doc: EmailDocument): string {
   const contentBgColor = doc.settings.contentBackgroundColor || '#ffffff';
   const contentAlign = doc.settings.contentAlign || 'center';
   const fontFamily = doc.settings.fontFamily || 'Arial, sans-serif';
+  const textColor = doc.settings.textColor || '#334155';
+  const fontWeight = doc.settings.fontWeight || 'normal';
+  const lineHeight = doc.settings.lineHeight || '1.5';
+  const letterSpacing = doc.settings.letterSpacing || 'normal';
+  const linkColor = doc.settings.linkColor;
+  const linkStyle = linkColor ? `\n    a { color: ${linkColor}; }` : '';
   const preheaderSnippet = doc.settings.preheader
     ? `\n  <div style="display:none;font-size:1px;color:#333333;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${escapeHtml(doc.settings.preheader)}</div>`
     : '';
@@ -441,10 +455,10 @@ export function compileBlocksToHtml(doc: EmailDocument): string {
     body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
     table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
     img { -ms-interpolation-mode: bicubic; }
-    body { margin: 0; padding: 0; width: 100% !important; min-width: 100%; }
+    body { margin: 0; padding: 0; width: 100% !important; min-width: 100%; }${linkStyle}
   </style>
 </head>
-<body style="margin: 0; padding: 0; background-color: ${bgColor}; font-family: ${fontFamily};">${preheaderSnippet}
+<body style="margin: 0; padding: 0; background-color: ${bgColor}; font-family: ${fontFamily}; color: ${textColor}; font-weight: ${fontWeight}; line-height: ${lineHeight}; letter-spacing: ${letterSpacing};">${preheaderSnippet}
   <!-- Outer Background Container Table -->
   <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: ${bgColor};">
     <tr>
@@ -658,6 +672,7 @@ export function parseHtmlToDocument(htmlString: string): EmailDocument {
       textColor: '#334155'
     },
     blocks,
-    rawHtml: safeHtml
+    rawHtml: safeHtml,
+    isImported: true
   };
 }

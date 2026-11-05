@@ -19,17 +19,22 @@ import { AiAssistant } from './AiAssistant';
 export type RightPanelTab = 'content' | 'rows' | 'settings' | 'blocks' | 'sections';
 
 export interface RightPanelEvents extends InspectorEvents {
+  onAddSection?: (section: PrebuiltSection) => void;
   onAddBlock: (type: BlockType) => void;
   onAddRowLayout: (layout: RowLayoutType) => void;
   aiOptions: AiOptions;
   createAiEditorToolCallbacks: () => EditorToolCallbacks;
   onInsertSection?: (section: PrebuiltSection) => void;
+  onPreloadSection?: (section: PrebuiltSection) => void;
+  onResolveSectionHtml?: (section: PrebuiltSection) => Promise<string>;
   onDeselect?: () => void;
   placeholders?: any;
   onImportTemplate?: (content: string) => void;
 }
 
-function renderSectionThumbnail(thumbnail?: string, name?: string): string {
+function renderSectionThumbnail(section: PrebuiltSection): string {
+  const thumbnail = section.thumbnail;
+  const name = section.name;
   if (!thumbnail) {
     return `<div class="arch-section-preview-placeholder">${escapeHtml(name || 'Section')}</div>`;
   }
@@ -37,7 +42,13 @@ function renderSectionThumbnail(thumbnail?: string, name?: string): string {
   if (trimmed.startsWith('<')) {
     return trimmed;
   }
-  return `<img src="${escapeHtml(trimmed)}" alt="${escapeHtml(name || 'Section')}" style="max-width: 100%; max-height: 100%; object-fit: contain; display: block;" />`;
+  let resolvedUrl = trimmed;
+  // If thumbnail is a relative path (e.g. "thumbnail.png" or "thumbnail.svg") and section has a basePath / folder
+  if (!/^(https?:\/\/|\/|data:)/i.test(trimmed) && section.basePath) {
+    const folder = section.folder || section.id;
+    resolvedUrl = `${section.basePath.replace(/\/$/, '')}/${folder}/${trimmed.replace(/^\.\//, '')}`;
+  }
+  return `<img src="${escapeHtml(resolvedUrl)}" alt="${escapeHtml(name || 'Section')}" style="max-width: 100%; max-height: 100%; object-fit: contain; display: block;" onerror="this.onerror=null;this.parentElement.innerHTML='<div class=\\'arch-section-preview-placeholder\\'>${escapeHtml(name || 'Section')}</div>';" />`;
 }
 
 function escapeHtml(str: string): string {
@@ -76,12 +87,40 @@ export class RightPanel {
   private sections: PrebuiltSection[] = [];
   private selectedCategory: string = 'all';
   private searchQuery: string = '';
+  private sectionsResizeObserver: ResizeObserver | null = null;
+
+  private handlePreviewResizeMessage = (e: MessageEvent): void => {
+    if (e.data && e.data.type === 'arch-section-preview-resize' && e.data.sectionId) {
+      const sectionId = e.data.sectionId;
+      const naturalH = Number(e.data.naturalHeight) || 0;
+      if (naturalH <= 0) return;
+
+      const previewEl = this.element.querySelector<HTMLElement>(`[data-preview-id="${sectionId}"]`);
+      if (previewEl) {
+        const availW = previewEl.clientWidth > 0 ? previewEl.clientWidth : 320;
+        const scale = availW / 680;
+        const scaledH = Math.ceil(naturalH * scale);
+        previewEl.style.height = `${scaledH}px`;
+        const iframe = previewEl.querySelector<HTMLIFrameElement>('.arch-section-preview-frame');
+        if (iframe) {
+          iframe.style.width = '680px';
+          iframe.style.height = `${naturalH + 8}px`;
+          iframe.style.transform = `scale(${scale})`;
+          iframe.style.transformOrigin = '0 0';
+        }
+      }
+    }
+  };
 
   constructor(events: RightPanelEvents, initialSections: PrebuiltSection[] = []) {
     this.events = events;
     this.sections = initialSections && initialSections.length > 0
       ? [...initialSections]
       : getDefaultSections();
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('message', this.handlePreviewResizeMessage);
+    }
 
     this.element = document.createElement('div');
     this.element.className = 'arch-editor__right-panel';
@@ -255,8 +294,22 @@ export class RightPanel {
     this.aiAssistant = new AiAssistant(
       panel.querySelector<HTMLElement>('.arch-assets-body')!,
       this.events.aiOptions,
-      this.events.createAiEditorToolCallbacks,
+      () => {
+        const cb = this.events.createAiEditorToolCallbacks();
+        return {
+          ...cb,
+          addSection: async (section) => {
+            this.addSection(section);
+            await cb.addSection?.(section);
+          },
+          insertSection: async (section) => {
+            this.addSection(section);
+            await cb.insertSection?.(section);
+          },
+        };
+      },
       this.readOnly,
+      (section) => this.events.onInsertSection?.(section),
     );
     panel.querySelector('#btn-ai-close')?.addEventListener('click', () => this.closeAiPanel());
     panel.classList.add('is-open');
@@ -291,6 +344,7 @@ export class RightPanel {
       this.placeholdersPanel?.close();
       this.closeAiPanel();
       this.importPanel?.close();
+      this.events.onDeselect?.();
     }
 
     this.activeTab = normalizedTab;
@@ -316,6 +370,7 @@ export class RightPanel {
   ): void {
     // 1. Keep Document Settings synchronized in the Settings tab
     this.documentInspector.update(doc, null, null);
+    this.aiAssistant?.updateContext();
 
     const blocksView = this.element.querySelector<HTMLElement>('#arch-content-blocks-view');
     const inspectorView = this.element.querySelector<HTMLElement>('#arch-content-inspector-view');
@@ -327,8 +382,10 @@ export class RightPanel {
       if (blocksView) blocksView.style.display = 'none';
       if (inspectorView) inspectorView.style.display = 'block';
 
-      // Switch to Content tab (matching Really Good Emails)
-      this.setActiveTab('blocks');
+      // Switch to Content tab only when not actively on Settings or Sections tab
+      if (this.activeTab !== 'settings' && this.activeTab !== 'sections') {
+        this.setActiveTab('blocks');
+      }
     } else {
       // Nothing selected: show Content Block Tiles inside the CONTENT tab!
       if (blocksView) blocksView.style.display = 'block';
@@ -484,11 +541,7 @@ export class RightPanel {
         <!-- Tab 2: Modular Sections & Row Layouts -->
         <div class="arch-tab-panel arch-tab-panel--sections is-hidden" id="arch-panel-sections">
           <div class="arch-sections-header-controls">
-            <div class="arch-sections-search-wrap">
-              <svg class="arch-sections-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-              <input type="text" class="arch-sections-search-input" id="arch-sections-search-input" placeholder="Search sections..." />
-            </div>
-            <div class="arch-form-group" style="margin-bottom: 0;">
+            <div class="arch-form-group" style="margin-bottom: 0; width: 100%;">
               <select class="arch-select" id="sel-section-category">
                 <option value="all">All Categories</option>
               </select>
@@ -566,16 +619,10 @@ export class RightPanel {
       });
     });
 
-    // Bind Sections filter and search controls
+    // Bind Sections filter controls
     const categorySelect = this.element.querySelector<HTMLSelectElement>('#sel-section-category');
     categorySelect?.addEventListener('change', () => {
       this.selectedCategory = categorySelect.value;
-      this.renderSectionsCatalog();
-    });
-
-    const searchInput = this.element.querySelector<HTMLInputElement>('#arch-sections-search-input');
-    searchInput?.addEventListener('input', () => {
-      this.searchQuery = searchInput.value;
       this.renderSectionsCatalog();
     });
 
@@ -627,16 +674,14 @@ export class RightPanel {
       const hasFilter = this.selectedCategory !== 'all' || this.searchQuery.trim().length > 0;
       catalogEl.innerHTML = `
         <div class="arch-sections-empty-state">
-          <div style="font-weight: 600; font-size: 13px; color: var(--arch-text-primary); margin-bottom: 4px;">No sections found</div>
-          <div style="font-size: 12px; color: var(--arch-text-secondary); line-height: 1.5; margin-bottom: 10px;">Try searching with different terms or selecting another category.</div>
+          <div style="font-weight: 600; font-size: 13px; color: var(--arch-text-primary); margin-bottom: 4px;">${this.sections.length === 0 ? 'No sections available' : 'No sections found'}</div>
+          <div style="font-size: 12px; color: var(--arch-text-secondary); line-height: 1.5; margin-bottom: 10px;">${this.sections.length === 0 ? 'No sections have been added yet.' : 'Try searching with different terms or selecting another category.'}</div>
           ${hasFilter ? `<button type="button" class="arch-btn arch-btn--secondary" id="btn-clear-section-filters" style="font-size: 11px; padding: 4px 10px; cursor: pointer;">Clear filters</button>` : ''}
         </div>
       `;
       catalogEl.querySelector('#btn-clear-section-filters')?.addEventListener('click', () => {
         this.selectedCategory = 'all';
         this.searchQuery = '';
-        const searchInput = this.element.querySelector<HTMLInputElement>('#arch-sections-search-input');
-        if (searchInput) searchInput.value = '';
         const categorySelect = this.element.querySelector<HTMLSelectElement>('#sel-section-category');
         if (categorySelect) categorySelect.value = 'all';
         this.renderSectionsCatalog();
@@ -648,24 +693,25 @@ export class RightPanel {
             .map(
               (s) => `
             <div class="arch-section-card" data-section-id="${escapeHtml(s.id)}" draggable="true" title="${escapeHtml(s.description || s.name)}">
-              <div class="arch-section-preview">
-                ${renderSectionThumbnail(s.thumbnail, s.name)}
-              </div>
-              <div class="arch-section-footer-row">
-                <div class="arch-section-title-wrap">
-                  <div class="arch-section-name">${escapeHtml(s.name)}</div>
-                  <span class="arch-section-badge">${escapeHtml(s.category || 'General')}</span>
-                </div>
-                <button type="button" class="arch-section-add-btn" title="Insert into email" data-insert-id="${escapeHtml(s.id)}">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                </button>
-              </div>
+              <div class="arch-section-preview" data-preview-id="${escapeHtml(s.id)}"></div>
+              <button type="button" class="arch-section-add-btn" title="Insert ${escapeHtml(s.name)}" data-insert-id="${escapeHtml(s.id)}">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              </button>
+              <span class="arch-section-badge" style="display: none;">${escapeHtml(s.category || 'General')}</span>
             </div>
           `
             )
             .join('')}
         </div>
       `;
+
+      // Mount live previews directly into each section card
+      filtered.forEach((s) => {
+        const previewEl = catalogEl.querySelector<HTMLElement>(`[data-preview-id="${s.id}"]`);
+        if (previewEl) {
+          this.populateSectionPreview(previewEl, s);
+        }
+      });
     }
 
     // Bind Section click & dragstart
@@ -674,18 +720,345 @@ export class RightPanel {
       const section = this.sections.find((s) => s.id === sectionId);
       if (!section) return;
 
+      const addBtn = card.querySelector<HTMLElement>('.arch-section-add-btn');
+      addBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.events.onInsertSection?.(section);
+      });
+
       card.addEventListener('click', () => {
         this.events.onInsertSection?.(section);
       });
 
       card.addEventListener('dragstart', (e) => {
+        this.events.onPreloadSection?.(section);
         if (e.dataTransfer) {
           e.dataTransfer.setData('text/plain', `section:${section.id}`);
-          e.dataTransfer.setData('text/html', section.html);
+          if (section.html) {
+            e.dataTransfer.setData('text/html', section.html);
+          }
           e.dataTransfer.effectAllowed = 'copy';
         }
       });
     });
+
+    // Ensure ResizeObserver updates preview scales when sidebar width changes
+    if (typeof ResizeObserver !== 'undefined' && this.element) {
+      if (!this.sectionsResizeObserver) {
+        this.sectionsResizeObserver = new ResizeObserver(() => {
+          this.updateAllSectionPreviews();
+        });
+        this.sectionsResizeObserver.observe(this.element);
+      }
+    }
+  }
+
+  /**
+   * Populates a card with a direct live HTML preview of the section.
+   */
+  private populateSectionPreview(previewEl: HTMLElement, section: PrebuiltSection): void {
+    // 1. If section has full external image URL thumbnail, render image
+    if (section.thumbnail && /^(https?:\/\/|data:)/i.test(section.thumbnail)) {
+      previewEl.innerHTML = `<img src="${escapeHtml(section.thumbnail)}" alt="${escapeHtml(section.name)}" style="width: 100%; height: auto; object-fit: contain; display: block;" />`;
+      return;
+    }
+
+    // 2. If section.html is already loaded, render live scaled preview directly
+    if (section.html && section.html.trim().length > 0) {
+      this.mountLiveSectionPreview(previewEl, section);
+      return;
+    }
+
+    // 3. If section has SVG thumbnail, render SVG directly
+    if (section.thumbnail && section.thumbnail.trim().startsWith('<')) {
+      previewEl.innerHTML = section.thumbnail.trim();
+      return;
+    }
+
+    // 4. Otherwise, fetch section HTML and mount live preview when ready
+    previewEl.innerHTML = `<div class="arch-section-preview-placeholder">Loading preview...</div>`;
+    if (this.events.onResolveSectionHtml) {
+      this.events.onResolveSectionHtml(section).then((html) => {
+        if (html && previewEl.isConnected) {
+          section.html = html;
+          this.mountLiveSectionPreview(previewEl, section);
+        }
+      }).catch(() => {
+        if (section.thumbnail) {
+          previewEl.innerHTML = renderSectionThumbnail(section);
+        } else {
+          previewEl.innerHTML = `<div class="arch-section-preview-placeholder">${escapeHtml(section.name)}</div>`;
+        }
+      });
+    } else if (section.thumbnail) {
+      previewEl.innerHTML = renderSectionThumbnail(section);
+    }
+  }
+
+  /**
+   * Dynamically adjusts desktop-scaled thumbnail preview inside a section card.
+   * Maintains a desktop reference viewport (680px) so responsive media queries
+   * (e.g. max-width 670px/600px/480px) never collapse into mobile column stacks.
+   */
+  public adjustSectionPreviewScale(previewEl: HTMLElement, iframe: HTMLIFrameElement): void {
+    const availW = previewEl.clientWidth > 0 ? previewEl.clientWidth : 320;
+    const baseW = 680;
+    const scale = availW / baseW;
+    iframe.style.width = `${baseW}px`;
+    iframe.style.transform = `scale(${scale})`;
+    iframe.style.transformOrigin = '0 0';
+
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (doc) {
+        const scaler = doc.getElementById('preview-scaler') || doc.body;
+        if (!scaler) return;
+
+        let naturalH = Math.max(
+          scaler.offsetHeight || 0,
+          scaler.scrollHeight || 0,
+          scaler.getBoundingClientRect().height,
+          doc.body ? doc.body.scrollHeight : 0,
+          doc.documentElement ? doc.documentElement.scrollHeight : 0
+        );
+
+        const children = scaler.children;
+        if (children && children.length > 0) {
+          for (let i = 0; i < children.length; i++) {
+            const rect = children[i].getBoundingClientRect();
+            if (rect && rect.bottom > naturalH) {
+              naturalH = rect.bottom;
+            }
+          }
+        }
+
+        if (naturalH > 10) {
+          iframe.style.height = `${Math.ceil(naturalH) + 8}px`;
+          const scaledH = Math.ceil(naturalH * scale);
+          previewEl.style.height = `${scaledH}px`;
+        }
+      }
+    } catch (e) {
+      // Ignored for restricted frames
+    }
+  }
+
+  /**
+   * Recalculates scaling and dynamic height for all rendered section previews.
+   */
+  public updateAllSectionPreviews(): void {
+    const previews = this.element.querySelectorAll<HTMLElement>('.arch-section-preview');
+    previews.forEach((previewEl) => {
+      const iframe = previewEl.querySelector<HTMLIFrameElement>('.arch-section-preview-frame');
+      if (iframe) {
+        this.adjustSectionPreviewScale(previewEl, iframe);
+      }
+    });
+  }
+
+  /**
+   * Mounts an isolated, scaled live preview iframe inside the section card.
+   */
+  private mountLiveSectionPreview(previewEl: HTMLElement, section: PrebuiltSection): void {
+    previewEl.innerHTML = '';
+
+    const iframe = document.createElement('iframe');
+    iframe.className = 'arch-section-preview-frame';
+    iframe.setAttribute('tabindex', '-1');
+    iframe.setAttribute('title', section.name);
+    iframe.style.position = 'absolute';
+    iframe.style.top = '0';
+    iframe.style.left = '0';
+    iframe.style.width = '680px';
+    iframe.style.border = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.transformOrigin = '0 0';
+    iframe.style.display = 'block';
+    previewEl.appendChild(iframe);
+
+    // Format section HTML: wrap <tr> in <table> if needed
+    let contentHtml = section.html || '';
+    const trimmed = contentHtml.trim();
+    if (trimmed.startsWith('<tr')) {
+      contentHtml = `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="width: 100%; border-collapse: collapse;"><tbody>${contentHtml}</tbody></table>`;
+    }
+
+    const baseW = 680;
+    const srcDoc = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=${baseW}, initial-scale=1.0" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: ${baseW}px;
+      min-width: ${baseW}px;
+      max-width: ${baseW}px;
+      height: auto !important;
+      background: #ffffff;
+      overflow: hidden !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    #preview-scaler {
+      display: flow-root;
+      width: ${baseW}px;
+      min-width: ${baseW}px;
+      max-width: ${baseW}px;
+      height: auto !important;
+      margin: 0 auto;
+      background: #ffffff;
+    }
+    table.row-content, table.content-table, table.email-container {
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }
+    table {
+      border-collapse: collapse;
+    }
+    img {
+      max-width: 100% !important;
+      height: auto !important;
+    }
+    /* Force desktop view: suppress responsive overrides so thumbnail layout is pristine */
+    .desktop_hide, .desktop_hide table {
+      display: none !important;
+      mso-hide: all !important;
+    }
+    .mobile_hide {
+      display: table !important;
+    }
+    a {
+      text-decoration: none;
+      pointer-events: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="preview-scaler">
+    ${contentHtml}
+  </div>
+  <script>
+    function updateScale() {
+      var scaler = document.getElementById('preview-scaler');
+      if (!scaler) return;
+
+      var h1 = scaler.offsetHeight || 0;
+      var h2 = scaler.scrollHeight || 0;
+      var h3 = scaler.getBoundingClientRect ? scaler.getBoundingClientRect().height : 0;
+      var h4 = document.body ? document.body.scrollHeight : 0;
+      var h5 = document.documentElement ? document.documentElement.scrollHeight : 0;
+      var naturalH = Math.max(h1, h2, h3, h4, h5);
+
+      var children = scaler.children;
+      if (children && children.length > 0) {
+        for (var i = 0; i < children.length; i++) {
+          var r = children[i].getBoundingClientRect ? children[i].getBoundingClientRect() : null;
+          if (r && r.bottom > naturalH) {
+            naturalH = r.bottom;
+          }
+        }
+      }
+
+      if (naturalH <= 5) return;
+
+      try {
+        var frame = window.frameElement;
+        if (frame) {
+          var wrap = frame.parentElement;
+          if (wrap) {
+            var availW = wrap.clientWidth;
+            if (availW <= 0) {
+              var rect = wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+              if (rect) availW = rect.width;
+            }
+            if (availW <= 0) availW = 320;
+            var baseW = ${baseW};
+            var scale = availW / baseW;
+            frame.style.width = baseW + 'px';
+            frame.style.transform = 'scale(' + scale + ')';
+            frame.style.transformOrigin = '0 0';
+            frame.style.height = (Math.ceil(naturalH) + 8) + 'px';
+            var scaledH = Math.ceil(naturalH * scale);
+            wrap.style.height = scaledH + 'px';
+          }
+        }
+      } catch (e) {}
+
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({
+            type: 'arch-section-preview-resize',
+            sectionId: '${section.id}',
+            naturalHeight: Math.ceil(naturalH)
+          }, '*');
+        }
+      } catch (e) {}
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      var ro = new ResizeObserver(function() {
+        updateScale();
+      });
+      if (document.body) ro.observe(document.body);
+      var sc = document.getElementById('preview-scaler');
+      if (sc) ro.observe(sc);
+    }
+
+    window.addEventListener('load', function() {
+      updateScale();
+      setTimeout(updateScale, 50);
+      setTimeout(updateScale, 200);
+    });
+    document.addEventListener('DOMContentLoaded', updateScale);
+    updateScale();
+    setTimeout(updateScale, 20);
+    setTimeout(updateScale, 80);
+    setTimeout(updateScale, 250);
+
+    var imgs = document.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      if (imgs[i].complete) {
+        updateScale();
+      } else {
+        imgs[i].addEventListener('load', updateScale);
+        imgs[i].addEventListener('error', updateScale);
+      }
+    }
+  </script>
+</body>
+</html>`;
+
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (doc) {
+        doc.open();
+        doc.write(srcDoc);
+        doc.close();
+      } else {
+        iframe.srcdoc = srcDoc;
+      }
+    } catch (e) {
+      iframe.srcdoc = srcDoc;
+    }
+
+    iframe.addEventListener('load', () => {
+      this.adjustSectionPreviewScale(previewEl, iframe);
+      setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 50);
+      setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 200);
+      setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 600);
+    });
+
+    // Direct parent execution for fast initial render and test harness support
+    this.adjustSectionPreviewScale(previewEl, iframe);
+    setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 40);
+    setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 120);
+    setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 300);
   }
 
   /**
@@ -732,6 +1105,13 @@ export class RightPanel {
   }
 
   public destroy(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('message', this.handlePreviewResizeMessage);
+    }
+    if (this.sectionsResizeObserver) {
+      this.sectionsResizeObserver.disconnect();
+      this.sectionsResizeObserver = null;
+    }
     this.closeAiPanel();
     this.placeholdersPanel?.close();
     this.importPanel?.destroy();

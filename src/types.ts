@@ -112,6 +112,14 @@ export interface DocumentSettings {
   fontFamily: string;
   /** Base copy color */
   textColor: string;
+  /** Base link color */
+  linkColor?: string;
+  /** Base font weight */
+  fontWeight?: string;
+  /** Base line height */
+  lineHeight?: string;
+  /** Base letter spacing */
+  letterSpacing?: string;
   /** Preheader text for email inboxes */
   preheader?: string;
 }
@@ -127,6 +135,8 @@ export interface EmailDocument {
   blocks: BlockNode[];
   /** Preserved full HTML document (keeps <head>, <style>, media queries, and nested tables intact) */
   rawHtml?: string;
+  /** Indicates whether the document was loaded from an external/imported HTML email template */
+  isImported?: boolean;
 }
 
 /**
@@ -229,12 +239,16 @@ export interface PrebuiltSection {
   name: string;
   /** Section category (e.g. 'Header', 'Hero', 'Features', 'Call to Action', 'Footer', 'General') */
   category: string;
+  /** Optional directory folder name within sectionsPath (defaults to id) */
+  folder?: string;
   /** Optional visual thumbnail: SVG string, image URL, or silhouette */
   thumbnail?: string;
   /** Optional description for search and tooltips */
   description?: string;
   /** Cross-client email-safe HTML markup */
   html: string;
+  /** Optional base directory or URL where this section was loaded from */
+  basePath?: string;
 }
 
 /**
@@ -336,6 +350,8 @@ export interface EditorOptions {
   sections?: PrebuiltSection[];
   /** Custom modular sections array to append to the sections library */
   customSections?: PrebuiltSection[];
+  /** Directory path or URL containing sections.json and section folders */
+  sectionsPath?: string;
   /** Template placeholder strings shown in the Template Strings sidepanel.
    *  Accepts a flat array or a nested `{ categories }` object. Hosts fetch these from their own API. */
   placeholders?: PlaceholdersOption;

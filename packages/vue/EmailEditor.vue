@@ -16,6 +16,7 @@ const props = withDefaults(defineProps<{
   customButtons?: ToolbarCustomButton[];
   sections?: PrebuiltSection[];
   customSections?: PrebuiltSection[];
+  sectionsPath?: string;
 }>(), {
   theme: 'light',
   readOnly: false,
@@ -42,6 +43,7 @@ onMounted(() => {
     customButtons: props.customButtons,
     sections: props.sections,
     customSections: props.customSections,
+    sectionsPath: props.sectionsPath,
     onTemplateNameChange: (name) => emit('templateNameChange', name),
     onChange: (doc) => emit('change', doc),
     onSelectBlock: (block) => emit('select', block)
@@ -70,6 +72,7 @@ defineExpose({
   setSections: (sections: PrebuiltSection[]) => editorInstance?.setSections(sections),
   addSection: (section: PrebuiltSection) => editorInstance?.addSection(section),
   removeSection: (id: string) => editorInstance?.removeSection(id),
+  loadSectionsFromPath: (path: string) => editorInstance?.loadSectionsFromPath(path) ?? Promise.resolve([]),
   getEditor: () => editorInstance
 });
 </script>

@@ -299,15 +299,15 @@ onMounted(() => {
 
 ---
 
-## 🧩 Modular Prebuilt Sections & Custom Sections Library
+## 🧩 Modular Sections & Custom Sections Library
 
-The sidebar features a dedicated **`SECTIONS`** tab populated with modular, production-ready email sections (Headers, Hero Banners, 2-Col and 3-Col Features, Call to Action, Story Articles, and Footers), plus Empty Column Layouts.
+The sidebar features a dedicated **`SECTIONS`** tab where you can supply custom modular email sections (such as Headers, Hero Banners, Multi-Column Features, Call to Action, Story Articles, and Footers).
 
-You can configure, override, or append your own custom sections using JavaScript options and runtime methods.
+You can configure, load, or append your custom sections using JavaScript options (`customSections`, `sections`) and runtime methods (`editor.addSection()`, `editor.setSections()`).
 
 ### 1. Adding Custom Sections via Options
 
-Pass `customSections` to append your branded templates alongside the built-in sections, or use `sections` to supply an exclusive custom library:
+Pass `customSections` or `sections` to supply your custom section templates:
 
 ```javascript
 import { ArchEmailEditor } from 'arch-email-editor';
@@ -349,7 +349,88 @@ const editor = ArchEmailEditor.create('#editor-container', {
 });
 ```
 
-### 2. Runtime Section Methods
+### 2. Loading Sections from a Directory Path (`sectionsPath`)
+
+You can point the editor to a folder or URL path containing your modular templates:
+
+```javascript
+const editor = ArchEmailEditor.create('#editor-container', {
+  sectionsPath: '/templates/sections'
+});
+```
+
+#### Directory Structure:
+```text
+/templates/sections/
+  ├── sections.json             <-- Manifest catalog
+  ├── header_one/
+  │     ├── index.html          <-- Email markup (<table class="row">...</table>)
+  │     └── thumbnail.png/svg   <-- Optional card thumbnail
+  └── promo_hero/
+        ├── index.html
+        └── thumbnail.html
+```
+
+#### `sections.json` Manifest Format:
+```json
+[
+  {
+    "id": "header-brand",
+    "name": "Header Navigation",
+    "category": "Header",
+    "folder": "header_one",
+    "thumbnail": "thumbnail.png"
+  },
+  {
+    "id": "hero-promo",
+    "name": "50% Off Flash Sale",
+    "category": "Hero",
+    "folder": "promo_hero"
+  }
+]
+```
+
+- **Single Manifest Request**: The editor loads the full catalog in 1 HTTP request without lagging.
+- **Lazy Loading**: `index.html` is downloaded and sanitized only when the section is inserted into the email.
+- **Runtime API**: You can also switch or load a path dynamically at runtime:
+  ```javascript
+  await editor.loadSectionsFromPath('/another/theme/sections');
+  ```
+
+### 3. Guidelines & Requirements for Creating Sections
+
+When authoring custom email sections for `arch-email-editor`, follow these core rules to guarantee 100% email client compatibility (Outlook, Gmail, Apple Mail, Yahoo):
+
+1. **Root Table Row Wrapper (`class="row"`)**:
+   Always wrap the root of `index.html` in a table with `class="row"`. Do not include `<html>`, `<head>`, or `<body>` tags in individual section snippets:
+   ```html
+   <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="row" style="background-color: #ffffff; width: 100%; border-collapse: collapse;">
+     <tr>
+       <td align="center" style="padding: 24px 20px;">
+         <!-- Section Content / Columns -->
+       </td>
+     </tr>
+   </table>
+   ```
+
+2. **Inline Styles Required**:
+   Email clients do not consistently support external CSS. All colors, font families, font sizes, margins, line-heights, and paddings must be inline `style="..."` attributes.
+
+3. **No Script Tags**:
+   Do not include `<script>` tags or inline JavaScript event handlers (`onclick`, `onerror`). The editor automatically sanitizes incoming HTML for security and strips executable scripts.
+
+4. **Thumbnails & Live Previews**:
+   - The editor automatically renders live scaled HTML previews directly inside the section cards!
+   - You can optionally provide `thumbnail.svg` or `thumbnail.png` in the section folder as an image preview.
+
+5. **Register in `sections.json`**:
+   Add the section object to `sections.json` with `id`, `name`, `category`, and `folder`.
+
+### 4. AI Prompt for Extracting Sections from Any Email Template
+
+We provide a specialized AI system prompt file at [`prompts/EXTRACT_SECTIONS_PROMPT.md`](./prompts/EXTRACT_SECTIONS_PROMPT.md). You can copy this prompt and paste it into any AI (ChatGPT, Claude, Gemini, DeepSeek, etc.) alongside your full HTML email template file. The AI will automatically decompose the template into self-contained sections, write the `sections.json` manifest, and format each `index.html` block according to the editor's requirements.
+
+### 5. Runtime Section Methods
 
 You can dynamically retrieve, add, update, or remove modular sections at any time:
 
@@ -802,18 +883,25 @@ Initializes and mounts the editor.
 | `showExportHtml` | `boolean` | `true` | Shortcut to toggle "Export HTML" button. |
 | `showExportJson` | `boolean` | `true` | Shortcut to toggle "Export JSON" button. |
 | `showClear` | `boolean` | `true` | Shortcut to toggle "Clear" button. |
-| `sections` | `PrebuiltSection[]` | Built-in sections | Custom modular sections catalog (replaces defaults). |
+| `sections` | `PrebuiltSection[]` | `[]` | Modular sections catalog (custom templates). |
 | `customSections` | `PrebuiltSection[]` | `[]` | Additional modular sections appended to the catalog. |
+| `sectionsPath` | `string` | `undefined` | Directory path or URL containing `sections.json` and section folders. |
 | `theme` | `'light' \| 'dark'` | `'light'` | UI chrome theme. |
 | `sidebarPosition` | `'left' \| 'right'` | `'right'` | Places the Blocks/Sections/Settings sidebar on the left or right of the canvas. |
 | `spellcheck` | `boolean` | `false` | Enables offline English spellchecking with visual error indicators in edit and non-edit modes. |
+| `spellcheckWords` | `string[]` | `[]` | Custom dictionary words to accept without flagging. |
+| `ai` | `AiOptions` | `undefined` | AI assistant configuration (provider, model, API keys, custom prompts). |
+| `aiPrompts` | `AiPromptOption[]` | `[]` | Shortcut chips shown when opening the AI assistant sidepanel. |
 | `readOnly` | `boolean` | `false` | Disables editing mode. |
 | `onChange` | `(doc: EmailDocument) => void` | `undefined` | Fired when any content or structure changes. |
 | `onSelectBlock` | `(block: BlockNode \| null) => void` | `undefined` | Fired when an element or block is selected. |
+| `onViewportChange` | `(mode: ViewportMode) => void` | `undefined` | Fired when switching between desktop, tablet, or mobile preview. |
 | `assets` | `(AssetItem \| string)[]` | `[]` | Media library assets available for image picker. |
 | `placeholders` | `PlaceholderItem[] \| { categories }` | `[]` | Template placeholder strings shown in the Template Strings sidepanel. Host-provided (no defaults). |
 | `onUploadImage` | `(file: File, callback: (url: string) => void) => void` | `undefined` | Hook called when user uploads an image file. |
 | `onBrowseMedia` | `((callback: (url: string) => void) => void)` | `undefined` | Optional override hook for custom browse modal. |
+| `onCropImage` | `(element: HTMLElement) => void` | `undefined` | Hook called when user triggers image crop. |
+| `onRemoveImage` | `(element: HTMLElement) => void` | `undefined` | Hook called when user triggers image removal. |
 
 ---
 

@@ -1,10 +1,37 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ArchEmailEditor } from '../src/editor';
 import { DEFAULT_PREBUILT_SECTIONS, getDefaultSections } from '../src/engine/sections';
 import { PrebuiltSection } from '../src/types';
 
 describe('Prebuilt Sections Library & Sections Tab', () => {
   let container: HTMLDivElement;
+
+  const sampleSections: PrebuiltSection[] = [
+    {
+      id: 'header-brand-nav',
+      name: 'Logo & Navigation',
+      category: 'Header',
+      description: 'Header with brand logo on the left and quick navigation links on the right.',
+      thumbnail: '<svg viewBox="0 0 160 80"><rect width="160" height="80" fill="#f8fafc"/></svg>',
+      html: '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="row arch-section-header"><tr><td>Header Content</td></tr></table>'
+    },
+    {
+      id: 'hero-banner',
+      name: 'Hero Banner',
+      category: 'Hero',
+      description: 'Hero banner section with title and CTA.',
+      thumbnail: '<svg viewBox="0 0 160 80"><rect width="160" height="80" fill="#f8fafc"/></svg>',
+      html: '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="row arch-section-hero"><tr><td>Hero Content</td></tr></table>'
+    },
+    {
+      id: 'footer-unsubscribe',
+      name: 'Standard Footer & Unsubscribe',
+      category: 'Footer',
+      description: 'Legal compliance footer with unsubscribe links.',
+      thumbnail: '<svg viewBox="0 0 160 80"><rect width="160" height="80" fill="#f8fafc"/></svg>',
+      html: '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="row arch-section-footer"><tr><td>Footer Content</td></tr></table>'
+    }
+  ];
 
   beforeEach(() => {
     container = document.createElement('div');
@@ -16,24 +43,10 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     container.remove();
   });
 
-  it('provides a curated default library of email-safe prebuilt sections', () => {
+  it('provides an empty default library of prebuilt sections', () => {
     const sections = getDefaultSections();
-    expect(sections.length).toBeGreaterThanOrEqual(6);
-
-    const categories = sections.map((s) => s.category);
-    expect(categories).toContain('Header');
-    expect(categories).toContain('Hero');
-    expect(categories).toContain('Features');
-    expect(categories).toContain('Call to Action');
-    expect(categories).toContain('Footer');
-
-    sections.forEach((s) => {
-      expect(s.id).toBeTruthy();
-      expect(s.name).toBeTruthy();
-      expect(s.html).toContain('<table');
-      expect(s.html).toContain('class="row');
-      expect(s.thumbnail).toBeTruthy();
-    });
+    expect(sections).toEqual([]);
+    expect(DEFAULT_PREBUILT_SECTIONS).toEqual([]);
   });
 
   it('renders the SECTIONS tab in right sidebar with Lucide icon and text', () => {
@@ -60,7 +73,7 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     editor.destroy();
   });
 
-  it('renders prebuilt section cards and dynamic category dropdown', () => {
+  it('renders empty state when no sections are provided', () => {
     const editor = ArchEmailEditor.create(container);
     const catalogEl = container.querySelector('#arch-sections-catalog');
     const categorySelect = container.querySelector<HTMLSelectElement>('#sel-section-category');
@@ -69,21 +82,39 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     expect(categorySelect).toBeTruthy();
 
     const cards = catalogEl?.querySelectorAll('.arch-section-card');
-    expect(cards?.length).toBe(DEFAULT_PREBUILT_SECTIONS.length);
+    expect(cards?.length).toBe(0);
+    expect(catalogEl?.querySelector('.arch-sections-empty-state')).toBeTruthy();
 
-    // Dropdown contains All Categories, empty rows, and specific categories
+    editor.destroy();
+  });
+
+  it('renders section cards and dynamic category dropdown when sections are provided', () => {
+    const editor = ArchEmailEditor.create(container, {
+      sections: sampleSections
+    });
+    const catalogEl = container.querySelector('#arch-sections-catalog');
+    const categorySelect = container.querySelector<HTMLSelectElement>('#sel-section-category');
+
+    expect(catalogEl).toBeTruthy();
+    expect(categorySelect).toBeTruthy();
+
+    const cards = catalogEl?.querySelectorAll('.arch-section-card');
+    expect(cards?.length).toBe(sampleSections.length);
+
+    // Dropdown contains All Categories and specific categories
     const optionValues = Array.from(categorySelect?.options || []).map((o) => o.value);
     expect(optionValues).toContain('all');
     expect(optionValues).toContain('Header');
     expect(optionValues).toContain('Hero');
-    expect(optionValues).toContain('Features');
-    expect(optionValues).not.toContain('empty');
+    expect(optionValues).toContain('Footer');
 
     editor.destroy();
   });
 
   it('filters sections when a specific category is selected', () => {
-    const editor = ArchEmailEditor.create(container);
+    const editor = ArchEmailEditor.create(container, {
+      sections: sampleSections
+    });
     const categorySelect = container.querySelector<HTMLSelectElement>('#sel-section-category')!;
 
     // Select 'Header'
@@ -92,7 +123,7 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
 
     const catalogEl = container.querySelector('#arch-sections-catalog')!;
     const cards = catalogEl.querySelectorAll('.arch-section-card');
-    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.length).toBe(1);
 
     cards.forEach((card) => {
       const badge = card.querySelector('.arch-section-badge');
@@ -106,28 +137,23 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     editor.destroy();
   });
 
-  it('filters sections when a search keyword is entered', () => {
-    const editor = ArchEmailEditor.create(container);
-    const searchInput = container.querySelector<HTMLInputElement>('#arch-sections-search-input')!;
+  it('does not render search input in sections header controls, rendering category selector cleanly', () => {
+    const editor = ArchEmailEditor.create(container, {
+      sections: sampleSections
+    });
+    const searchInput = container.querySelector('#arch-sections-search-input');
+    expect(searchInput).toBeNull();
 
-    searchInput.value = 'Unsubscribe';
-    searchInput.dispatchEvent(new Event('input'));
-
-    const catalogEl = container.querySelector('#arch-sections-catalog')!;
-    const cards = catalogEl.querySelectorAll('.arch-section-card');
-    expect(cards.length).toBe(1);
-    expect(cards[0].textContent).toContain('Footer');
-
-    // Search something nonexistent
-    searchInput.value = 'NonExistentZzzz';
-    searchInput.dispatchEvent(new Event('input'));
-    expect(catalogEl.querySelector('.arch-sections-empty-state')).toBeTruthy();
+    const categorySelect = container.querySelector<HTMLSelectElement>('#sel-section-category');
+    expect(categorySelect).toBeTruthy();
 
     editor.destroy();
   });
 
   it('inserts section HTML into email canvas when a section card is clicked', () => {
-    const editor = ArchEmailEditor.create(container);
+    const editor = ArchEmailEditor.create(container, {
+      sections: sampleSections
+    });
     const catalogEl = container.querySelector('#arch-sections-catalog')!;
     const firstCard = catalogEl.querySelector<HTMLElement>('.arch-section-card')!;
     const sectionId = firstCard.getAttribute('data-section-id');
@@ -144,7 +170,7 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     editor.destroy();
   });
 
-  it('accepts customSections via EditorOptions and merges with defaults', () => {
+  it('accepts customSections via EditorOptions and merges with base sections', () => {
     const customSection: PrebuiltSection = {
       id: 'custom-pricing-table',
       name: 'Tiered Pricing Table',
@@ -233,7 +259,22 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     // Also verify section drop on single-cell and multi-column rows never creates extra columns
     const dropHost = document.createElement('div');
     document.body.appendChild(dropHost);
-    const dropEditor = ArchEmailEditor.create(dropHost);
+    const dropEditor = ArchEmailEditor.create(dropHost, {
+      sections: [
+        {
+          id: 'header-brand-nav',
+          name: 'Header Nav',
+          category: 'Header',
+          html: '<table role="presentation" width="100%" class="row arch-section-header"><tbody><tr><td>Header Nav</td></tr></tbody></table>'
+        },
+        {
+          id: 'features-2col',
+          name: 'Features 2 Col',
+          category: 'Features',
+          html: '<table role="presentation" width="100%" class="row arch-section-features"><tbody><tr><td>Features</td></tr></tbody></table>'
+        }
+      ]
+    });
     dropEditor.loadHTML(`
         <table role="presentation" width="100%" class="nl-container">
           <tbody>
@@ -318,22 +359,221 @@ describe('Prebuilt Sections Library & Sections Tab', () => {
     editor.destroy();
   });
 
-  it('provides a "Clear filters" button in empty state when search finds no results', () => {
-    const editor = ArchEmailEditor.create(container);
-    const searchInput = container.querySelector<HTMLInputElement>('#arch-sections-search-input')!;
-
-    searchInput.value = 'XYZ_Non_Existent';
-    searchInput.dispatchEvent(new Event('input'));
+  it('provides a "Clear filters" button in empty state and resets category on click', () => {
+    const editor = ArchEmailEditor.create(container, {
+      sections: sampleSections
+    });
+    const rightPanel = (editor as any).rightPanel;
+    (rightPanel as any).selectedCategory = 'NonExistentCategory';
+    (rightPanel as any).renderSectionsCatalog();
 
     const clearBtn = container.querySelector<HTMLButtonElement>('#btn-clear-section-filters');
     expect(clearBtn).toBeTruthy();
 
     clearBtn?.click();
 
-    expect(searchInput.value).toBe('');
+    const categorySelect = container.querySelector<HTMLSelectElement>('#sel-section-category');
+    expect(categorySelect?.value).toBe('all');
     const cards = container.querySelectorAll('.arch-section-card');
-    expect(cards.length).toBe(DEFAULT_PREBUILT_SECTIONS.length);
+    expect(cards.length).toBe(sampleSections.length);
 
     editor.destroy();
+  });
+
+  describe('Directory Path Sections Loader (sectionsPath)', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('loads sections catalog from sectionsPath on initialization', async () => {
+      const mockManifest = [
+        {
+          id: 'remote-header',
+          name: 'Remote Header',
+          category: 'Header',
+          folder: 'header_one',
+          description: 'A header loaded over HTTP',
+          thumbnail: 'thumb.svg'
+        },
+        {
+          id: 'remote-hero',
+          name: 'Remote Hero',
+          category: 'Hero',
+          folder: 'hero_one',
+          description: 'A hero loaded over HTTP'
+        }
+      ];
+
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/custom/sections/sections.json') {
+          return new Response(JSON.stringify(mockManifest), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('Not found', { status: 404 });
+      }));
+
+      const editor = ArchEmailEditor.create(container, {
+        sectionsPath: '/custom/sections'
+      });
+
+      // Wait for manifest to resolve
+      await vi.waitFor(() => {
+        expect(editor.getSections().length).toBe(2);
+      });
+
+      const sections = editor.getSections();
+      expect(sections[0].id).toBe('remote-header');
+      expect(sections[0].folder).toBe('header_one');
+      expect(sections[0].thumbnail).toBe('/custom/sections/header_one/thumb.svg');
+      expect(sections[1].id).toBe('remote-hero');
+
+      const card = container.querySelector('[data-section-id="remote-header"]');
+      expect(card).toBeTruthy();
+
+      editor.destroy();
+    });
+
+    it('lazily fetches and sanitizes index.html when a section card is clicked', async () => {
+      const mockManifest = [
+        {
+          id: 'lazy-section',
+          name: 'Lazy Section',
+          category: 'CTA',
+          folder: 'cta_one'
+        }
+      ];
+
+      const htmlWithScript = `<table role="presentation" class="row arch-lazy-cta"><tr><td>Click Here<script>alert("xss")</script></td></tr></table>`;
+
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/api/sections/sections.json') {
+          return new Response(JSON.stringify(mockManifest), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url === '/api/sections/cta_one/index.html') {
+          return new Response(htmlWithScript, { status: 200, headers: { 'Content-Type': 'text/html' } });
+        }
+        return new Response('Not found', { status: 404 });
+      }));
+
+      const editor = ArchEmailEditor.create(container, {
+        sectionsPath: '/api/sections'
+      });
+
+      await vi.waitFor(() => {
+        expect(editor.getSections().length).toBe(1);
+      });
+
+      const card = container.querySelector<HTMLElement>('[data-section-id="lazy-section"]')!;
+      expect(card).toBeTruthy();
+
+      card.click();
+
+      await vi.waitFor(() => {
+        const emailHtml = editor.getHTML();
+        expect(emailHtml).toContain('arch-lazy-cta');
+        expect(emailHtml).toContain('Click Here');
+        // Verify script tag was stripped by sanitizer
+        expect(emailHtml).not.toContain('<script');
+      });
+
+      editor.destroy();
+    });
+
+    it('supports loading sections via editor.loadSectionsFromPath at runtime', async () => {
+      const mockManifest = [
+        {
+          id: 'runtime-sec',
+          name: 'Runtime Section',
+          category: 'Promos',
+          folder: 'promo_sec'
+        }
+      ];
+
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === 'https://cdn.example.com/sections/sections.json') {
+          return new Response(JSON.stringify(mockManifest), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('Not found', { status: 404 });
+      }));
+
+      const editor = ArchEmailEditor.create(container);
+      expect(editor.getSections().length).toBe(0);
+
+      const loaded = await editor.loadSectionsFromPath('https://cdn.example.com/sections');
+      expect(loaded.length).toBe(1);
+      expect(loaded[0].id).toBe('runtime-sec');
+      expect(container.querySelector('[data-section-id="runtime-sec"]')).toBeTruthy();
+
+      editor.destroy();
+    });
+
+    it('renders dynamic scaled live preview iframe with 680px desktop base without max-height clamping', () => {
+      const editor = ArchEmailEditor.create(container, {
+        sections: [
+          {
+            id: 'tall-invoice-section',
+            name: 'Tall Invoice Section',
+            category: 'Invoice',
+            html: '<table role="presentation" width="100%" class="row" style="height: 600px;"><tr><td class="column" width="50%">Col A</td><td class="column" width="50%">Col B</td></tr></table>'
+          }
+        ]
+      });
+
+      const card = container.querySelector('[data-section-id="tall-invoice-section"]');
+      expect(card).toBeTruthy();
+      const iframe = card?.querySelector<HTMLIFrameElement>('.arch-section-preview-frame');
+      expect(iframe).toBeTruthy();
+      expect(iframe?.style.width).toBe('680px');
+      expect(iframe?.style.transformOrigin).toBe('0 0');
+
+      editor.destroy();
+    });
+
+    it('adapts card heights dynamically so different sections have different individual heights', () => {
+      const editor = ArchEmailEditor.create(container, {
+        sections: [
+          {
+            id: 'short-section',
+            name: 'Short Header Section',
+            category: 'Header',
+            html: '<table role="presentation" width="100%"><tr><td>Short</td></tr></table>'
+          },
+          {
+            id: 'tall-section',
+            name: 'Tall Table Section',
+            category: 'Tables',
+            html: '<table role="presentation" width="100%" style="height: 500px;"><tr><td>Tall Content</td></tr></table>'
+          }
+        ]
+      });
+
+      const shortPreview = container.querySelector<HTMLElement>('[data-preview-id="short-section"]')!;
+      const tallPreview = container.querySelector<HTMLElement>('[data-preview-id="tall-section"]')!;
+      expect(shortPreview).toBeTruthy();
+      expect(tallPreview).toBeTruthy();
+
+      // Dispatch simulated resize postMessage for tall-section
+      window.dispatchEvent(new MessageEvent('message', {
+        data: {
+          type: 'arch-section-preview-resize',
+          sectionId: 'tall-section',
+          naturalHeight: 500
+        }
+      }));
+
+      // Dispatch simulated resize postMessage for short-section
+      window.dispatchEvent(new MessageEvent('message', {
+        data: {
+          type: 'arch-section-preview-resize',
+          sectionId: 'short-section',
+          naturalHeight: 80
+        }
+      }));
+
+      const shortHeight = parseInt(shortPreview.style.height || '0', 10);
+      const tallHeight = parseInt(tallPreview.style.height || '0', 10);
+      expect(tallHeight).toBeGreaterThan(shortHeight);
+
+      editor.destroy();
+    });
   });
 });

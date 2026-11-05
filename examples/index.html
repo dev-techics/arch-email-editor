@@ -39,6 +39,7 @@
   <script>
     const Editor = window.ArchEmailEditor.create ? window.ArchEmailEditor : window.ArchEmailEditor.ArchEmailEditor;
     const editor = Editor.create('#editor-container', {
+      sectionsPath: './sections',
       spellcheck: true,
       ai: {
         // Custom prompt suggestion chips (optional - defaults to 'Summarize this article', 'Rewrite this text', 'Translate', 'Explain')

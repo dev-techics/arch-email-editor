@@ -147,3 +147,52 @@ export function bindAlignment(container: HTMLElement, groupClass: string, onChan
     });
   });
 }
+
+export function renderVerticalAlignment(groupClass: string, current: string, attrName = 'data-valign'): string {
+  const opts: Array<{ val: 'top' | 'middle' | 'bottom'; title: string; svg: string }> = [
+    {
+      val: 'top',
+      title: 'Top',
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="4" x2="21" y2="4"/><rect x="6" y="8" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="7" rx="1"/></svg>`
+    },
+    {
+      val: 'middle',
+      title: 'Middle',
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><rect x="6" y="6" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/></svg>`
+    },
+    {
+      val: 'bottom',
+      title: 'Bottom',
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="20" x2="21" y2="20"/><rect x="6" y="4" width="4" height="12" rx="1"/><rect x="14" y="9" width="4" height="7" rx="1"/></svg>`
+    }
+  ];
+
+  return `
+    <div class="arch-segmented-group ${groupClass}">
+      ${opts
+        .map((opt) => {
+          const isActive = current === opt.val ? 'is-active' : '';
+          return `<button type="button" class="arch-segmented-icon-btn ${isActive}" ${attrName}="${opt.val}" data-valign="${opt.val}" title="${opt.title}">${opt.svg}</button>`;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+export function bindVerticalAlignment(
+  container: HTMLElement,
+  groupClass: string,
+  onChange: (val: string) => void,
+  attrName = 'data-valign'
+): void {
+  const group = container.querySelector<HTMLElement>(`.${groupClass}`);
+  if (!group) return;
+  const btns = group.querySelectorAll<HTMLButtonElement>(`[${attrName}], [data-valign]`);
+  btns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = btn.getAttribute(attrName) || btn.getAttribute('data-valign') || 'top';
+      btns.forEach((b) => b.classList.toggle('is-active', b === btn));
+      onChange(val);
+    });
+  });
+}

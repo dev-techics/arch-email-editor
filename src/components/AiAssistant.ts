@@ -1,4 +1,4 @@
-import type { AiOptions } from '../types';
+import type { AiOptions, PrebuiltSection } from '../types';
 import { createEditorTools, type EditorToolCallbacks } from '../ai/editorTools';
 import { createProvider } from '../ai/createProvider';
 import { PuterProvider } from '../ai/PuterProvider';
@@ -6,10 +6,17 @@ import { runAgentTurn } from '../ai/runAgentTurn';
 import type { AiMessage, AiProvider } from '../ai/types';
 
 const SYSTEM_INSTRUCTIONS = [
-  'You are an assistant for editing email content.',
-  'Use the supplied email context to answer questions and make only requested changes.',
-  'Use replace_selected_element for changes to the selected element and replace_email_html for whole-email changes.',
-  'Never claim an edit succeeded unless the corresponding editor tool succeeded.',
+  'You are an expert HTML email assistant and template architect.',
+  'Use the supplied email context to answer questions, edit content, and generate modular sections.',
+  'CRITICAL INSTRUCTION FOR EDITS: When the user asks to change, edit, rewrite, improve, update, fix, or replace email content or copy, ALWAYS execute the change directly using an editor tool:',
+  '- If a selected element is present (selectedHtml is not null), call replace_selected_element with the updated element HTML and the current selection_token.',
+  '- If no specific element is selected, or if the user asks to update email content across the template, call replace_email_html with the complete updated email HTML.',
+  '- DO NOT merely give an answer, chat about what you would change, ask clarifying questions, or give multiple-choice options when asked to change or edit content. Directly apply the requested change using the tool so the email canvas updates immediately, and provide a short friendly summary of what was changed.',
+  'When asked to create, design, or propose sections or when provided a full email template:',
+  '1. If given a full template and asked for sections, first provide a numbered list of the sections and ask which ones the user wants.',
+  '2. When creating or proposing sections, ALWAYS call the add_section or insert_section tool with valid cross-client email table HTML starting with <table class="row..." and user-friendly name, category, and description. In your text response, guide the user to drag the section directly into their template.',
+  'CRITICAL: NEVER output raw email HTML code blocks in your chat response or tell the user to copy/paste HTML. Always use the appropriate tool (add_section, replace_selected_element, or replace_email_html).',
+  'Never claim an edit or section creation succeeded unless the corresponding editor tool succeeded.',
 ].join(' ');
 
 type EntryKind = 'user' | 'assistant' | 'error' | 'status';
@@ -42,12 +49,37 @@ export class AiAssistant {
   private disposed = false;
   private cancelled = false;
   private readOnly: boolean;
+  private previewResizeObserver: ResizeObserver | null = null;
+
+  private handlePreviewResizeMessage = (e: MessageEvent): void => {
+    if (e.data && e.data.type === 'arch-section-preview-resize' && e.data.sectionId) {
+      const sectionId = e.data.sectionId;
+      const naturalH = Number(e.data.naturalHeight) || 0;
+      if (naturalH <= 0) return;
+
+      const previewEl = this.transcript.querySelector<HTMLElement>(`[data-preview-id="${sectionId}"]`);
+      if (previewEl) {
+        const availW = previewEl.clientWidth > 0 ? previewEl.clientWidth : 320;
+        const scale = availW / 680;
+        const scaledH = Math.ceil(naturalH * scale);
+        previewEl.style.height = `${scaledH}px`;
+        const iframe = previewEl.querySelector<HTMLIFrameElement>('.arch-section-preview-frame');
+        if (iframe) {
+          iframe.style.width = '680px';
+          iframe.style.height = `${naturalH + 8}px`;
+          iframe.style.transform = `scale(${scale})`;
+          iframe.style.transformOrigin = '0 0';
+        }
+      }
+    }
+  };
 
   constructor(
     private readonly container: HTMLElement,
     options: AiOptions,
     private readonly createCallbacks: () => EditorToolCallbacks,
     readOnly = false,
+    private readonly onInsertSection?: (section: PrebuiltSection) => void,
   ) {
     this.readOnly = readOnly;
     let provider: AiProvider | null = null;
@@ -185,6 +217,16 @@ export class AiAssistant {
 
     if (configurationError) this.appendEntry('error', configurationError);
     void this.updateContextBadge();
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('message', this.handlePreviewResizeMessage);
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      this.previewResizeObserver = new ResizeObserver(() => {
+        this.updateAllSectionPreviews();
+      });
+      this.previewResizeObserver.observe(this.container);
+    }
   }
 
   public setReadOnly(readOnly: boolean): void {
@@ -325,8 +367,7 @@ export class AiAssistant {
       const context = await callbacks.getEmailContext();
       if (controller.signal.aborted) return;
       this.renderContextBadge(context);
-      const tools = createEditorTools(callbacks);
-      const previousHistory = [...this.history];
+            const previousHistory = [...this.history];
       const userMessage: AiMessage = {
         role: 'user',
         content: `${fullPromptContent}\n\nCurrent email and selection context:\n${context}`,
@@ -337,10 +378,24 @@ export class AiAssistant {
         userMessage,
       ];
       const firstResponseIndex = input.length;
+      const addedSections: PrebuiltSection[] = [];
+      const interceptedCallbacks: EditorToolCallbacks = {
+        ...callbacks,
+        addSection: async (section) => {
+          addedSections.push(section);
+          await callbacks.addSection?.(section);
+        },
+        insertSection: async (section) => {
+          addedSections.push(section);
+          await callbacks.insertSection?.(section);
+        },
+      };
+      const activeTools = createEditorTools(interceptedCallbacks);
+
       const result = await runAgentTurn(
         this.provider,
         input,
-        tools,
+        activeTools,
         controller.signal,
         (name, status) => this.appendEntry(
           status === 'error' ? 'error' : 'status',
@@ -357,6 +412,31 @@ export class AiAssistant {
           this.appendEntry('error', message.content);
         }
       }
+
+      if (addedSections.length > 0) {
+        for (const sec of addedSections) {
+          const card = this.renderSectionCard(sec);
+          const wrapper = document.createElement('div');
+          wrapper.className = 'arch-ai-message arch-ai-message--section';
+          wrapper.appendChild(card);
+          this.transcript.appendChild(wrapper);
+
+          const previewEl = card.querySelector<HTMLElement>('.arch-section-preview, .arch-ai-section-card-preview');
+          const iframe = previewEl?.querySelector<HTMLIFrameElement>('.arch-section-preview-frame');
+          if (previewEl && iframe) {
+            this.adjustSectionPreviewScale(previewEl, iframe);
+            setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 40);
+            setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 120);
+            setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 300);
+          }
+        }
+        this.transcript.scrollTop = this.transcript.scrollHeight;
+
+        const guideMsg = addedSections.length === 1
+          ? `I've created the **${addedSections[0].name}** section. Drag it into your template where you'd like to place it, or click to insert.`
+          : `I've created ${addedSections.length} new sections. Drag any section into your template where you'd like to place it, or click to insert.`;
+        this.appendEntry('assistant', guideMsg);
+      }
       if (result.limitReached) this.appendEntry('status', 'Tool limit reached. Send another message to continue.');
     } catch (error) {
       if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
@@ -372,6 +452,295 @@ export class AiAssistant {
     }
   }
 
+  private renderSectionCard(section: PrebuiltSection): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'arch-section-card arch-ai-section-card';
+    card.setAttribute('draggable', 'true');
+    card.setAttribute('data-section-id', section.id);
+    card.setAttribute('title', section.name);
+
+    const esc = (str?: string) => this.escapeText(str || '');
+
+    card.innerHTML = `
+      <div class="arch-section-preview arch-ai-section-card-preview" data-preview-id="${esc(section.id)}"></div>
+    `;
+
+    card.addEventListener('click', () => {
+      this.onInsertSection?.(section);
+    });
+
+    card.addEventListener('dragstart', (e) => {
+      if (e.dataTransfer) {
+        e.dataTransfer.setData('text/plain', `section:${section.id}`);
+        if (section.html) {
+          e.dataTransfer.setData('text/html', section.html);
+        }
+        e.dataTransfer.effectAllowed = 'copy';
+      }
+    });
+
+    const previewEl = card.querySelector<HTMLElement>('.arch-section-preview');
+    if (previewEl && section.html) {
+      this.mountSectionPreview(previewEl, section);
+    }
+
+    return card;
+  }
+
+  /**
+   * Dynamically adjusts desktop-scaled thumbnail preview inside an AI section card.
+   * Mirrors the exact logic from the sidebar Sections tab.
+   */
+  public adjustSectionPreviewScale(previewEl: HTMLElement, iframe: HTMLIFrameElement): void {
+    const availW = previewEl.clientWidth > 0 ? previewEl.clientWidth : 320;
+    const baseW = 680;
+    const scale = availW / baseW;
+    iframe.style.width = `${baseW}px`;
+    iframe.style.transform = `scale(${scale})`;
+    iframe.style.transformOrigin = '0 0';
+
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (doc) {
+        const scaler = doc.getElementById('preview-scaler') || doc.body;
+        if (!scaler) return;
+
+        let naturalH = Math.max(
+          scaler.offsetHeight || 0,
+          scaler.scrollHeight || 0,
+          scaler.getBoundingClientRect().height,
+          doc.body ? doc.body.scrollHeight : 0,
+          doc.documentElement ? doc.documentElement.scrollHeight : 0
+        );
+
+        const children = scaler.children;
+        if (children && children.length > 0) {
+          for (let i = 0; i < children.length; i++) {
+            const rect = children[i].getBoundingClientRect();
+            if (rect && rect.bottom > naturalH) {
+              naturalH = rect.bottom;
+            }
+          }
+        }
+
+        if (naturalH > 10) {
+          iframe.style.height = `${Math.ceil(naturalH) + 8}px`;
+          const scaledH = Math.ceil(naturalH * scale);
+          previewEl.style.height = `${scaledH}px`;
+        }
+      }
+    } catch {
+      // Ignored for restricted frames
+    }
+  }
+
+  public updateAllSectionPreviews(): void {
+    const previews = this.transcript.querySelectorAll<HTMLElement>('.arch-section-preview, .arch-ai-section-card-preview');
+    previews.forEach((previewEl) => {
+      const iframe = previewEl.querySelector<HTMLIFrameElement>('.arch-section-preview-frame');
+      if (iframe) {
+        this.adjustSectionPreviewScale(previewEl, iframe);
+      }
+    });
+  }
+
+  private mountSectionPreview(previewEl: HTMLElement, section: PrebuiltSection): void {
+    const iframe = document.createElement('iframe');
+    iframe.className = 'arch-section-preview-frame';
+    iframe.setAttribute('tabindex', '-1');
+    iframe.setAttribute('title', section.name);
+    iframe.style.position = 'absolute';
+    iframe.style.top = '0';
+    iframe.style.left = '0';
+    iframe.style.width = '680px';
+    iframe.style.border = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.transformOrigin = '0 0';
+    iframe.style.display = 'block';
+    previewEl.appendChild(iframe);
+
+    let contentHtml = section.html || '';
+    if (contentHtml.trim().startsWith('<tr')) {
+      contentHtml = `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="width: 100%; border-collapse: collapse;"><tbody>${contentHtml}</tbody></table>`;
+    }
+
+    const baseW = 680;
+    const srcDoc = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=${baseW}, initial-scale=1.0" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: ${baseW}px;
+      min-width: ${baseW}px;
+      max-width: ${baseW}px;
+      height: auto !important;
+      background: #ffffff;
+      overflow: hidden !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    #preview-scaler {
+      display: flow-root;
+      width: ${baseW}px;
+      min-width: ${baseW}px;
+      max-width: ${baseW}px;
+      height: auto !important;
+      margin: 0 auto;
+      background: #ffffff;
+    }
+    table.row-content, table.content-table, table.email-container {
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }
+    table {
+      border-collapse: collapse;
+    }
+    img {
+      max-width: 100% !important;
+      height: auto !important;
+    }
+    /* Force desktop view: suppress responsive overrides so thumbnail layout is pristine */
+    .desktop_hide, .desktop_hide table {
+      display: none !important;
+      mso-hide: all !important;
+    }
+    .mobile_hide {
+      display: table !important;
+    }
+    a {
+      text-decoration: none;
+      pointer-events: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="preview-scaler">
+    ${contentHtml}
+  </div>
+  <script>
+    function updateScale() {
+      var scaler = document.getElementById('preview-scaler');
+      if (!scaler) return;
+
+      var h1 = scaler.offsetHeight || 0;
+      var h2 = scaler.scrollHeight || 0;
+      var h3 = scaler.getBoundingClientRect ? scaler.getBoundingClientRect().height : 0;
+      var h4 = document.body ? document.body.scrollHeight : 0;
+      var h5 = document.documentElement ? document.documentElement.scrollHeight : 0;
+      var naturalH = Math.max(h1, h2, h3, h4, h5);
+
+      var children = scaler.children;
+      if (children && children.length > 0) {
+        for (var i = 0; i < children.length; i++) {
+          var r = children[i].getBoundingClientRect ? children[i].getBoundingClientRect() : null;
+          if (r && r.bottom > naturalH) {
+            naturalH = r.bottom;
+          }
+        }
+      }
+
+      if (naturalH <= 5) return;
+
+      try {
+        var frame = window.frameElement;
+        if (frame) {
+          var wrap = frame.parentElement;
+          if (wrap) {
+            var availW = wrap.clientWidth;
+            if (availW <= 0) {
+              var rect = wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+              if (rect) availW = rect.width;
+            }
+            if (availW <= 0) availW = 320;
+            var baseW = ${baseW};
+            var scale = availW / baseW;
+            frame.style.width = baseW + 'px';
+            frame.style.transform = 'scale(' + scale + ')';
+            frame.style.transformOrigin = '0 0';
+            frame.style.height = (Math.ceil(naturalH) + 8) + 'px';
+            var scaledH = Math.ceil(naturalH * scale);
+            wrap.style.height = scaledH + 'px';
+          }
+        }
+      } catch (e) {}
+
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({
+            type: 'arch-section-preview-resize',
+            sectionId: '${section.id}',
+            naturalHeight: Math.ceil(naturalH)
+          }, '*');
+        }
+      } catch (e) {}
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      var ro = new ResizeObserver(function() {
+        updateScale();
+      });
+      if (document.body) ro.observe(document.body);
+      var sc = document.getElementById('preview-scaler');
+      if (sc) ro.observe(sc);
+    }
+
+    window.addEventListener('load', function() {
+      updateScale();
+      setTimeout(updateScale, 50);
+      setTimeout(updateScale, 200);
+    });
+    document.addEventListener('DOMContentLoaded', updateScale);
+    updateScale();
+    setTimeout(updateScale, 20);
+    setTimeout(updateScale, 80);
+    setTimeout(updateScale, 250);
+
+    var imgs = document.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      if (imgs[i].complete) {
+        updateScale();
+      } else {
+        imgs[i].addEventListener('load', updateScale);
+        imgs[i].addEventListener('error', updateScale);
+      }
+    }
+  </script>
+</body>
+</html>`;
+
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (doc) {
+        doc.open();
+        doc.write(srcDoc);
+        doc.close();
+      } else {
+        iframe.srcdoc = srcDoc;
+      }
+    } catch {
+      iframe.srcdoc = srcDoc;
+    }
+
+    iframe.addEventListener('load', () => {
+      this.adjustSectionPreviewScale(previewEl, iframe);
+      setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 50);
+      setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 200);
+      setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 600);
+    });
+
+    this.adjustSectionPreviewScale(previewEl, iframe);
+    setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 40);
+    setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 120);
+    setTimeout(() => this.adjustSectionPreviewScale(previewEl, iframe), 300);
+  }
+
   private stop(): void {
     if (!this.activeController) return;
     this.cancelled = true;
@@ -380,6 +749,13 @@ export class AiAssistant {
   }
 
   public dispose(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('message', this.handlePreviewResizeMessage);
+    }
+    if (this.previewResizeObserver) {
+      this.previewResizeObserver.disconnect();
+      this.previewResizeObserver = null;
+    }
     this.disposed = true;
     this.attachedDoc = null;
     this.activeController?.abort();

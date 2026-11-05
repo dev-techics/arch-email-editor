@@ -12,7 +12,9 @@ import {
   renderStepper,
   bindStepper,
   renderColorPicker,
-  bindColorPicker
+  bindColorPicker,
+  renderVerticalAlignment,
+  bindVerticalAlignment
 } from './InspectorControls';
 
 export interface RowInspectorEvents {
@@ -152,11 +154,7 @@ export class RowInspector {
 
       <div class="arch-rge-row">
         <label class="arch-rge-label">Vertical align</label>
-        <div class="arch-segmented-group grp-row-valign">
-          <button type="button" class="arch-segmented-btn ${vAlign === 'top' ? 'is-active' : ''}" data-valign="top">Top</button>
-          <button type="button" class="arch-segmented-btn ${vAlign === 'middle' ? 'is-active' : ''}" data-valign="middle">Middle</button>
-          <button type="button" class="arch-segmented-btn ${vAlign === 'bottom' ? 'is-active' : ''}" data-valign="bottom">Bottom</button>
-        </div>
+        ${renderVerticalAlignment('grp-row-valign', vAlign, 'data-valign')}
       </div>
 
       <div class="arch-rge-row">
@@ -508,11 +506,7 @@ export class RowInspector {
 
       <div class="arch-rge-row" style="padding: 6px 0;">
         <label class="arch-rge-label" style="font-size: 11px;">Vertical align</label>
-        <div class="arch-segmented-group grp-subcol-valign">
-          <button type="button" class="arch-segmented-btn ${vAlign === 'top' ? 'is-active' : ''}" data-subcol-valign="top" style="padding: 4px 8px; font-size: 10px;">Top</button>
-          <button type="button" class="arch-segmented-btn ${vAlign === 'middle' ? 'is-active' : ''}" data-subcol-valign="middle" style="padding: 4px 8px; font-size: 10px;">Mid</button>
-          <button type="button" class="arch-segmented-btn ${vAlign === 'bottom' ? 'is-active' : ''}" data-subcol-valign="bottom" style="padding: 4px 8px; font-size: 10px;">Bot</button>
-        </div>
+        ${renderVerticalAlignment('grp-subcol-valign', vAlign, 'data-subcol-valign')}
       </div>
     `;
 
@@ -581,14 +575,10 @@ export class RowInspector {
     });
 
     // Bind Vertical Align
-    box.querySelectorAll<HTMLButtonElement>('.grp-subcol-valign button').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const val = btn.getAttribute('data-subcol-valign') || 'top';
-        box.querySelectorAll('.grp-subcol-valign button').forEach((b) => b.classList.toggle('is-active', b === btn));
-        col.style.verticalAlign = val;
-        col.setAttribute('valign', val);
-        this.events.onChange();
-      });
-    });
+    bindVerticalAlignment(box, 'grp-subcol-valign', (val) => {
+      col.style.verticalAlign = val;
+      col.setAttribute('valign', val);
+      this.events.onChange();
+    }, 'data-subcol-valign');
   }
 }

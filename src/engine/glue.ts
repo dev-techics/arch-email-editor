@@ -326,6 +326,41 @@ export function resolveCompatibleDropTarget(
   const tag = rawTarget.tagName.toLowerCase();
   if (tag === 'body' || tag === 'html') return null;
 
+  // 0. If hovering over an empty column placeholder or empty column/row, ALWAYS target the empty column slot!
+  const placeholder = rawTarget.closest<HTMLElement>('.arch-empty-col-placeholder, [data-arch-placeholder]');
+  const enclosingCol = findEnclosingColumn(rawTarget);
+  const isEmptyCol = Boolean(
+    enclosingCol && (
+      enclosingCol.querySelector('.arch-empty-col-placeholder, [data-arch-placeholder]') !== null ||
+      enclosingCol.classList.contains('arch-empty-col-placeholder')
+    )
+  );
+
+  if (placeholder || isEmptyCol) {
+    const colSlot = enclosingCol || placeholder;
+    if (colSlot && colSlot !== draggedUnit && !draggedUnit.contains(colSlot)) {
+      return colSlot;
+    }
+  }
+
+  // If hovering over an empty row (table.row or section where all columns are empty)
+  const enclosingRow = rawTarget.closest<HTMLElement>('table.row, section');
+  if (enclosingRow && !draggedUnit.contains(enclosingRow) && enclosingRow !== draggedUnit) {
+    const rowPlaceholders = Array.from(enclosingRow.querySelectorAll<HTMLElement>('.arch-empty-col-placeholder, [data-arch-placeholder]'));
+    if (rowPlaceholders.length > 0) {
+      const rowCols = Array.from(enclosingRow.querySelectorAll<HTMLElement>('td.column, th.column, div.column'));
+      if (rowCols.length === 1) {
+        return rowCols[0];
+      }
+      if (rowCols.length > 1) {
+        const matchingCol = rowCols.find((c) => c.contains(rawTarget));
+        if (matchingCol) return matchingCol;
+        const targetCol = rowPlaceholders[0].closest<HTMLElement>('td.column, th.column, div.column') || rowPlaceholders[0];
+        return targetCol;
+      }
+    }
+  }
+
   // 1. If explicitly dragging a Row (`table.row`), target the hovered Row
   if (isRowElement(draggedUnit)) {
     const targetColumn = findEnclosingColumn(rawTarget);
@@ -362,7 +397,10 @@ export function resolveCompatibleDropTarget(
       cur = cur.parentElement;
     }
     if (cur && cur.parentElement === draggedUnit.parentElement && cur !== draggedUnit) {
-      return cur;
+      const curPlaceholder = cur.querySelector('.arch-empty-col-placeholder, [data-arch-placeholder]');
+      if (!curPlaceholder) {
+        return cur;
+      }
     }
   }
 
@@ -508,6 +546,14 @@ export function moveUnitToTarget(
   const sourceBlock = resolveUnit(sourceUnit);
   if (sourceBlock && sourceBlock !== sourceUnit && sourceUnit.parentElement !== targetUnit.parentElement) {
     sourceUnit = sourceBlock;
+  }
+
+  // If targetUnit is an empty column placeholder, resolve to its enclosing column
+  if (targetUnit.classList.contains('arch-empty-col-placeholder') || targetUnit.hasAttribute('data-arch-placeholder')) {
+    const parentCol = findEnclosingColumn(targetUnit);
+    if (parentCol) {
+      targetUnit = parentCol;
+    }
   }
 
   // If sourceUnit is not a Column and targetUnit is a Column or Structural Slot Wrapper (`div.border`),

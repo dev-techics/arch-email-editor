@@ -1,0 +1,138 @@
+[
+  {
+    "id": "invoice-header",
+    "name": "Invoice Header & Billing Info",
+    "category": "Invoice",
+    "folder": "invoice_header",
+    "description": "Teal header with invoice number, date, and client billing address",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "invoice-amount-due",
+    "name": "Invoice Amount Due Card",
+    "category": "Invoice",
+    "folder": "invoice_amount_due",
+    "description": "Centered prominent amount due display with due date",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "invoice-payment-cta",
+    "name": "Invoice Payment CTA & Note",
+    "category": "Invoice",
+    "folder": "invoice_payment_cta",
+    "description": "Review and pay button with personalized client note",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "invoice-itemized-table",
+    "name": "Invoice Itemized Receipt Table",
+    "category": "Invoice",
+    "folder": "invoice_itemized_table",
+    "description": "Detailed multi-item invoice breakdown with subtotal, taxes, grand total, and download button",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "invoice-contact-card",
+    "name": "Invoice Support & Questions",
+    "category": "Invoice",
+    "folder": "invoice_contact_card",
+    "description": "Questions prompt with get in touch CTA button",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "invoice-footer",
+    "name": "Agency Dark Teal Footer",
+    "category": "Footer",
+    "folder": "invoice_footer",
+    "description": "Agency footer with logo, social media links, and address",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "header-minimal",
+    "name": "Minimal Brand Header",
+    "category": "Header",
+    "folder": "header_minimal",
+    "description": "Clean minimalist brand logo with navigation links",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "hero-banner",
+    "name": "Hero Launch Banner",
+    "category": "Hero",
+    "folder": "hero_banner",
+    "description": "High-impact product launch banner with CTA button",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "product-pricing",
+    "name": "Product Pricing Table",
+    "category": "Pricing",
+    "folder": "product_pricing",
+    "description": "Transparent 3-tier pricing table",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "footer-clean",
+    "name": "Clean Compliance Footer",
+    "category": "Footer",
+    "folder": "footer_clean",
+    "description": "Modern footer with social links and unsubscribe",
+    "thumbnail": "thumbnail.svg"
+  },
+  {
+    "id": "footer-social-icons-7x2b9q",
+    "name": "Deep Forest Green Footer with Social Icons",
+    "category": "Footer",
+    "folder": "footer_social_icons_7x2b9q",
+    "description": "Forest green footer featuring sister-brand links, location and contact details, social media icons (LinkedIn, Twitter, Facebook, Instagram), and legal/unsubscribe links."
+  },
+  {
+    "id": "header-brand-logo-k4m8p2",
+    "name": "Brand Logo Header Bar",
+    "category": "Header",
+    "folder": "header_brand_logo_k4m8p2",
+    "description": "White header bar with ICS Partners logo on the left and Millwall FC official sponsor badge on the right, separated by a subtle bottom border."
+  },
+  {
+    "id": "hero-application-status-8f3a",
+    "name": "Application Status Hero",
+    "category": "Hero",
+    "folder": "hero_application_status_8f3a",
+    "description": "Deep forest green hero with an 'Out-of-Country Visa Application' pill badge, a headline announcing the lodged visa application, and supporting subtext."
+  },
+  {
+    "id": "footer-white-links-9x4p",
+    "name": "White Background Footer",
+    "category": "Footer",
+    "folder": "footer_white_links_9x4p",
+    "description": "White footer with centered logo, sister-brand links, social text links (LinkedIn, Twitter, Facebook, Instagram), address and contact details, plus policy and unsubscribe links."
+  },
+  {
+    "id": "feature-numbered-milestones-5n7k2q",
+    "name": "Three Numbered Visa Process Milestones",
+    "category": "Feature",
+    "folder": "feature_numbered_milestones_5n7k2q",
+    "description": "Numbered process list (01/02/03) with dark green step badges, dividers, and bold step titles and descriptions."
+  },
+  {
+    "id": "footer-slate-contact-icons-6v3n",
+    "name": "Dark Slate Footer with Contact & Social Icons",
+    "category": "Footer",
+    "folder": "footer_slate_contact_icons_6v3n",
+    "description": "Dark slate footer with contact phone/email and office address, centered social icon row (LinkedIn, Twitter, Facebook, Instagram), legal links, regulatory line, copyright and unsubscribe."
+  },
+  {
+    "id": "feature-product-rows-a7d2",
+    "name": "Product Feature Rows (Two Products)",
+    "category": "Feature",
+    "folder": "feature_product_rows_a7d2",
+    "description": "Two product feature rows with alternating image placement: image left/text right, then text left/image right. Each row has uppercase label, bold title, description and arrow link."
+  },
+  {
+    "id": "footer-meta-legal-icons-4q8m",
+    "name": "Meta-Style Footer with Legal Links & Social Icons",
+    "category": "Footer",
+    "folder": "footer_meta_legal_icons_4q8m",
+    "description": "Footer with Meta wordmark, legal links row (Privacy Policy, Get Support, Terms, Unsubscribe), social icon row (Facebook, Instagram, X, YouTube), footnote markers and copyright text."
+  }
+]

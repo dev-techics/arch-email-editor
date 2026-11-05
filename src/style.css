@@ -1303,7 +1303,7 @@
 }
 
 .arch-col-bar {
-  background: #71717a;
+  background: #cbd5e1;
   height: 100%;
   border-radius: 3px;
   transition: background-color 0.15s ease;
@@ -1383,24 +1383,24 @@
 .arch-sections-grid {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .arch-section-card {
-  display: flex;
-  flex-direction: column;
+  position: relative;
+  display: block;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   background-color: #ffffff;
   overflow: hidden;
   cursor: grab;
   transition: all 0.18s ease;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
 .arch-section-card:hover {
   border-color: #6366f1;
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.12);
+  box-shadow: 0 6px 16px rgba(99, 102, 241, 0.14);
   transform: translateY(-1px);
 }
 
@@ -1409,86 +1409,82 @@
 }
 
 .arch-section-preview {
+  position: relative;
   width: 100%;
-  height: 64px;
-  background: #f8fafc;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  min-height: 24px;
+  background: #ffffff;
   overflow: hidden;
-  border-bottom: 1px solid #f1f5f9;
   user-select: none;
+  pointer-events: none;
+  transition: height 0.15s ease-out;
+}
+
+.arch-section-preview-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 680px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: block;
+  pointer-events: none;
+  transform-origin: 0 0;
 }
 
 .arch-section-preview svg {
   width: 100%;
-  height: 100%;
+  height: auto;
   display: block;
+  object-fit: contain;
+}
+
+.arch-section-preview img {
+  width: 100%;
+  height: auto;
+  display: block;
+  object-fit: contain;
 }
 
 .arch-section-preview-placeholder {
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+  color: #94a3b8;
   text-align: center;
-  padding: 8px;
+  padding: 18px 12px;
 }
 
 .arch-section-footer-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  background-color: #ffffff;
-}
-
-.arch-section-title-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.arch-section-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: #1e293b;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.arch-section-badge {
-  display: inline-block;
-  font-size: 10px;
-  font-weight: 600;
-  color: #64748b;
-  background-color: #f1f5f9;
-  padding: 1px 6px;
-  border-radius: 4px;
-  width: fit-content;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
+  display: none !important;
 }
 
 .arch-section-add-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background-color: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(4px);
+  color: #334155;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  background-color: #f8fafc;
-  color: #475569;
-  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  opacity: 0;
+  transform: scale(0.9);
   transition: all 0.15s ease;
-  margin-left: 8px;
-  flex-shrink: 0;
+  cursor: pointer;
+  z-index: 5;
 }
 
-.arch-section-card:hover .arch-section-add-btn,
+.arch-section-card:hover .arch-section-add-btn {
+  opacity: 1;
+  transform: scale(1);
+}
+
 .arch-section-add-btn:hover {
   background-color: #6366f1;
   color: #ffffff;
@@ -2320,6 +2316,15 @@ input:checked + .arch-toggle-slider:before {
   color: var(--arch-primary);
 }
 
+.arch-canvas-container.arch-pen-edit-mode .arch-rge-move-handle,
+.arch-canvas-container.arch-pen-edit-mode .arch-canvas-move-handle,
+.arch-canvas-container.arch-pen-edit-mode .arch-rge-bottom-actions,
+.arch-canvas-container.arch-pen-edit-mode .arch-rge-handle,
+.arch-canvas-container.arch-pen-edit-mode .arch-rge-col-handle,
+.arch-canvas-container.arch-pen-edit-mode .arch-rge-dimensions-pill {
+  display: none !important;
+}
+
 .arch-floating-history-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
@@ -2559,13 +2564,18 @@ input:checked + .arch-toggle-slider:before {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.1) !important;
   border: 1px solid rgba(255, 255, 255, 0.12);
   z-index: 50;
-  display: flex;
+  display: none;
   flex-direction: column;
   gap: 3px;
   pointer-events: auto;
   user-select: none;
   font-family: var(--arch-font);
   font-size: 12px;
+}
+
+.arch-editor .arch-rge-text-toolbar.is-selection-active,
+.arch-rge-text-toolbar.is-selection-active {
+  display: flex !important;
 }
 
 .arch-emoji-popover {
@@ -3251,61 +3261,35 @@ body.arch-canvas-dragging *,
   position: absolute;
   z-index: 45;
   height: 2px;
-  background: #0d99ff;
+  background: #7747ff;
   pointer-events: none;
-  box-shadow: 0 0 6px rgba(13, 153, 255, 0.6);
-}
-
-.arch-figma-drop-indicator::before,
-.arch-figma-drop-indicator::after {
-  content: '';
-  position: absolute;
-  top: -3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #ffffff;
-  border: 2px solid #0d99ff;
-  box-sizing: border-box;
-}
-
-.arch-figma-drop-indicator::before {
-  left: -3px;
-}
-
-.arch-figma-drop-indicator::after {
-  right: -3px;
+  box-shadow: 0 0 6px rgba(119, 71, 255, 0.5);
 }
 
 .arch-figma-drop-indicator--vertical {
   width: 2px !important;
 }
 
-.arch-figma-drop-indicator--vertical::before {
-  top: -3px;
-  left: -2px;
-}
-
-.arch-figma-drop-indicator--vertical::after {
-  top: auto;
-  bottom: -3px;
-  left: -2px;
-  right: auto;
-}
-
 .arch-figma-drop-pill {
   position: absolute;
   left: 50%;
-  top: -20px;
-  transform: translateX(-50%);
-  background: #0d99ff;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  background: #7747ff;
   color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   font-size: 10px;
   font-weight: 600;
-  padding: 1px 7px;
+  line-height: 1;
   border-radius: 999px;
   white-space: nowrap;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 2px 6px rgba(119, 71, 255, 0.3);
 }
 
 .arch-canvas-empty {
@@ -4538,6 +4522,24 @@ body.arch-canvas-dragging *,
   border-color: #334155 !important;
 }
 
+.arch-theme--dark .arch-row-card {
+  background-color: #1e293b;
+  border-color: #334155;
+}
+
+.arch-theme--dark .arch-row-card:hover {
+  background-color: #283548;
+  border-color: #818cf8;
+}
+
+.arch-theme--dark .arch-col-bar {
+  background: #475569;
+}
+
+.arch-theme--dark .arch-row-card:hover .arch-col-bar {
+  background: #818cf8;
+}
+
 .arch-theme--dark .arch-tab-btn {
   color: #94a3b8 !important;
 }
@@ -4573,6 +4575,29 @@ body.arch-canvas-dragging *,
   background-color: #1e293b !important;
   border-color: #334155 !important;
   color: #f8fafc !important;
+}
+
+.arch-theme--dark .arch-canvas-floating-history {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+.arch-theme--dark .arch-floating-history-btn {
+  color: #94a3b8 !important;
+}
+
+.arch-theme--dark .arch-floating-history-btn:hover:not(:disabled) {
+  background: #334155 !important;
+  color: #3b82f6 !important;
+}
+
+.arch-theme--dark .arch-floating-history-btn.is-active {
+  background: rgba(59, 130, 246, 0.2) !important;
+  color: #60a5fa !important;
+}
+
+.arch-theme--dark .arch-floating-history-divider {
+  background: #334155 !important;
 }
 
 /* ==========================================================================
@@ -5633,4 +5658,63 @@ body.arch-canvas-dragging *,
   background: rgba(255, 255, 255, 0.06);
   padding: 1px 5px;
   border-radius: 3px;
+}
+
+
+/* AI Chat Interactive Section Cards */
+.arch-ai-message--section {
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  max-width: 100% !important;
+}
+
+.arch-ai-section-card {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  cursor: grab;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+  user-select: none;
+  margin-top: 4px;
+}
+
+.arch-ai-section-card:hover {
+  border-color: #3b82f6;
+  box-shadow: 0 4px 14px rgba(59, 130, 246, 0.15);
+  transform: translateY(-1px);
+}
+
+.arch-ai-section-card:active {
+  cursor: grabbing;
+}
+
+.arch-ai-section-card-preview {
+  position: relative;
+  width: 100%;
+  min-height: 24px;
+  background: #ffffff;
+  overflow: hidden;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+  transition: height 0.15s ease-out;
+}
+
+.arch-theme--dark .arch-ai-section-card {
+  background: #0f172a;
+  border-color: #1e293b;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.arch-theme--dark .arch-ai-section-card:hover {
+  border-color: #60a5fa;
+  box-shadow: 0 4px 14px rgba(96, 165, 250, 0.2);
+}
+
+.arch-theme--dark .arch-ai-section-card-preview {
+  background: #020617;
 }

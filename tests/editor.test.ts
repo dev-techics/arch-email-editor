@@ -383,6 +383,49 @@ describe('ArchEmailEditor Core Engine', () => {
     editor.destroy();
   });
 
+  it('does not displace an empty row when dragging template content over its empty column placeholder, and drops content directly into the column', () => {
+    const editor = ArchEmailEditor.create(container);
+    const canvas = (editor as any).canvas;
+    const ifrDoc = canvas.iframe.contentDocument as Document;
+
+    // 1. Add an empty 2-column row layout to the canvas
+    canvas.insertRowLayout('2-col-50-50', null, 'after');
+    const rows = ifrDoc.querySelectorAll('table.row');
+    const emptyRow = rows[rows.length - 1] as HTMLElement;
+    expect(emptyRow).toBeTruthy();
+    const placeholders = emptyRow.querySelectorAll('.arch-empty-col-placeholder');
+    expect(placeholders.length).toBe(2);
+
+    // 2. Drag an existing template content block (e.g. paragraph text block)
+    const textP = ifrDoc.querySelector('p') as HTMLElement;
+    expect(textP).toBeTruthy();
+    const textBlock = canvas.resolveDragCandidateUnit(textP);
+    expect(textBlock).toBeTruthy();
+    canvas.draggedUnit = textBlock;
+
+    // 3. Hover pointer over the first empty column placeholder
+    const col1 = emptyRow.querySelector('td.column') as HTMLElement;
+    const placeholder1 = col1.querySelector('.arch-empty-col-placeholder') as HTMLElement;
+    expect(placeholder1).toBeTruthy();
+    const colRect = col1.getBoundingClientRect();
+    canvas.updateDropTargetForElement(placeholder1, colRect.left + 10, colRect.top + 10);
+
+    // The empty row must NOT displace/move out of position!
+    expect(emptyRow.classList.contains('arch-col-displace-ready')).toBe(false);
+    expect(emptyRow.style.transform).toBeFalsy();
+    expect(canvas.hoveredDropTarget === col1 || canvas.hoveredDropTarget === placeholder1).toBe(true);
+    expect(placeholder1.classList.contains('arch-drop-hover')).toBe(true);
+
+    // 4. Drop the content into the empty column placeholder
+    canvas.executeDrop('arch-move-unit');
+
+    // Content must now live directly inside col1, replacing the placeholder!
+    expect(col1.querySelector("p")?.textContent).toBe(textP.textContent);
+    expect(col1.querySelector('.arch-empty-col-placeholder')).toBeNull();
+
+    editor.destroy();
+  });
+
   it('drops palette blocks inside unmarked single-cell rows', () => {
     const editor = ArchEmailEditor.create(container);
     editor.importHTML(`<!DOCTYPE html><html><body>
@@ -762,6 +805,114 @@ describe('ArchEmailEditor Core Engine', () => {
 
     firstAccordion.click();
     expect(firstBody.classList.contains('is-hidden')).toBe(false);
+
+    editor.destroy();
+  });
+
+  it('keeps Settings tab active and does not redirect to Content tab when editing document settings after element selection', () => {
+    const editor = ArchEmailEditor.create(container);
+    const iframe = container.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+
+    // 1. Click paragraph in canvas to select an element
+    const p = ifrDoc.querySelector('p') as HTMLElement;
+    expect(p).toBeTruthy();
+    p.click();
+    expect(editor.getSidebar()?.getActiveTab()).toBe('blocks');
+
+    // 2. Switch to Settings tab
+    const settingsTab = container.querySelector('[data-tab="settings"]') as HTMLButtonElement;
+    expect(settingsTab).toBeTruthy();
+    settingsTab.click();
+    expect(editor.getSidebar()?.getActiveTab()).toBe('settings');
+
+    // 3. Edit settings in Settings tab
+    const widthInp = container.querySelector('#inp-doc-width') as HTMLInputElement;
+    expect(widthInp).toBeTruthy();
+    widthInp.value = '650px';
+    widthInp.dispatchEvent(new Event('change'));
+
+    // 4. Must STILL be on Settings tab (not redirected to blocks/content)
+    expect(editor.getSidebar()?.getActiveTab()).toBe('settings');
+
+    const bgInp = container.querySelector('#inp-doc-bg') as HTMLInputElement;
+    if (bgInp) {
+      bgInp.value = '#f0f0f0';
+      bgInp.dispatchEvent(new Event('input'));
+    }
+    expect(editor.getSidebar()?.getActiveTab()).toBe('settings');
+
+    // 5. Selecting an element in canvas switches back to Content tab and opens element inspector
+    (editor as any).canvas.selectUnit(p, p);
+    expect(editor.getSidebar()?.getActiveTab()).toBe('blocks');
+
+    editor.destroy();
+  });
+
+  it('supports dynamic default typography settings (font family, weight, text color, link color, line height, letter spacing)', () => {
+    const editor = ArchEmailEditor.create(container);
+    const settingsTab = container.querySelector('[data-tab="settings"]') as HTMLButtonElement;
+    settingsTab.click();
+
+    // 1. Font Family
+    const fontSel = container.querySelector('#inp-doc-font') as HTMLSelectElement;
+    expect(fontSel).toBeTruthy();
+    fontSel.value = 'Georgia, serif';
+    fontSel.dispatchEvent(new Event('change'));
+
+    // 2. Font Weight
+    const weightSel = container.querySelector('#sel-doc-weight') as HTMLSelectElement;
+    expect(weightSel).toBeTruthy();
+    weightSel.value = '600';
+    weightSel.dispatchEvent(new Event('change'));
+
+    // 3. Text Color
+    const textColorInp = container.querySelector('#inp-doc-text-color') as HTMLInputElement;
+    expect(textColorInp).toBeTruthy();
+    textColorInp.value = '#112233';
+    textColorInp.dispatchEvent(new Event('input'));
+    textColorInp.dispatchEvent(new Event('change'));
+
+    // 4. Link Color
+    const linkColorInp = container.querySelector('#inp-doc-link-color') as HTMLInputElement;
+    expect(linkColorInp).toBeTruthy();
+    linkColorInp.value = '#00aa55';
+    linkColorInp.dispatchEvent(new Event('input'));
+    linkColorInp.dispatchEvent(new Event('change'));
+
+    // 5. Line Height
+    const lhSel = container.querySelector('#sel-doc-lh') as HTMLSelectElement;
+    expect(lhSel).toBeTruthy();
+    lhSel.value = '1.7';
+    lhSel.dispatchEvent(new Event('change'));
+
+    // 6. Letter Spacing
+    const stpSpacing = container.querySelector('#stp-doc-spacing') as HTMLInputElement;
+    expect(stpSpacing).toBeTruthy();
+    const stpSpacingPlus = container.querySelector('[data-step-id="stp-doc-spacing"][data-step-dir="1"]') as HTMLButtonElement;
+    if (stpSpacingPlus) {
+      stpSpacingPlus.click();
+      stpSpacingPlus.click();
+    } else {
+      stpSpacing.value = '2';
+      stpSpacing.dispatchEvent(new Event('change'));
+    }
+
+    const doc = editor.getJSON();
+    expect(doc.settings.fontFamily).toBe('Georgia, serif');
+    expect(doc.settings.fontWeight).toBe('600');
+    expect(doc.settings.textColor).toBe('#112233');
+    expect(doc.settings.linkColor).toBe('#00aa55');
+    expect(doc.settings.lineHeight).toBe('1.7');
+    expect(doc.settings.letterSpacing).toBe('2px');
+
+    const html = editor.getHTML();
+    expect(html).toContain('font-family: Georgia, serif');
+    expect(html).toMatch(/color:\s*(#112233|rgb\(17,\s*34,\s*51\))/i);
+    expect(html).toContain('font-weight: 600');
+    expect(html).toContain('line-height: 1.7');
+    expect(html).toContain('letter-spacing: 2px');
+    expect(html).toContain('a { color: #00aa55; }');
 
     editor.destroy();
   });
@@ -2029,4 +2180,587 @@ describe('ArchEmailEditor Core Engine', () => {
     testContainer.remove();
   });
 
+  it('smartly scales content area width and preserves custom email layout on imported templates', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+
+    const customTemplate = `<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    @media only screen and (max-width: 600px) {
+      .col-stack { width: 100% !important; display: block !important; }
+    }
+  </style>
+</head>
+<body style="background-color: #f3f4f6; margin: 0; padding: 0;">
+  <!--[if (gte mso 9)|(IE)]>
+  <table align="center" border="0" cellpadding="0" cellspacing="0" width="600">
+  <tr>
+  <td align="center" valign="top" width="600">
+  <![endif]-->
+  <table class="row-content" width="600" align="center" border="0" cellpadding="0" cellspacing="0" style="width: 600px; max-width: 600px; background-color: #ffffff; margin: 0 auto;">
+    <tbody>
+      <tr>
+        <td class="col-stack" width="50%" style="padding: 20px;">
+          <h2 style="color: #1e293b; margin: 0 0 10px 0;">Premium Coffee Beans</h2>
+          <p style="color: #64748b; font-size: 14px; margin: 0;">Freshly roasted artisanal whole bean coffee delivered directly to your doorstep.</p>
+        </td>
+        <td class="col-stack" width="50%" style="padding: 20px;">
+          <a href="https://example.com/order" style="background-color: #7747ff; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; display: inline-block;">Order Now</a>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <!--[if (gte mso 9)|(IE)]>
+  </td>
+  </tr>
+  </table>
+  <![endif]-->
+  <table class="email-container" width="600" align="center" border="0" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 600px; background-color: #ffffff; margin: 0 auto;">
+    <tbody>
+      <tr>
+        <td style="padding: 16px; text-align: center; color: #94a3b8; font-size: 12px;">
+          Unsubscribe from this newsletter
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>`;
+
+    editor.importHTML(customTemplate);
+
+    // Initial check: contentWidth defaults or parsed to 600px
+    expect(editor.getJSON().settings.contentWidth).toBe('600px');
+
+    const rightPanel = (editor as any).rightPanel;
+    rightPanel.setActiveTab('settings');
+
+    const panelEl = rightPanel.getElement() as HTMLElement;
+    const widthStepper = panelEl.querySelector('#stp-doc-width') as HTMLInputElement;
+    expect(widthStepper).toBeTruthy();
+    expect(widthStepper.value).toBe('600');
+
+    // 1. Change width from 600px to 680px
+    widthStepper.value = '680';
+    widthStepper.dispatchEvent(new Event('change'));
+
+    // Verify document settings updated
+    const json = editor.getJSON();
+    expect(json.settings.contentWidth).toBe('680px');
+
+    // Verify live canvas iframe DOM elements updated
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    expect(iframe).toBeTruthy();
+    const ifrDoc = iframe.contentDocument!;
+
+    const rowContent = ifrDoc.querySelector('table.row-content') as HTMLElement;
+    expect(rowContent).toBeTruthy();
+    expect(rowContent.getAttribute('width')).toBe('680');
+    expect(rowContent.style.width).toBe('680px');
+    expect(rowContent.style.maxWidth).toBe('680px');
+
+    const emailContainer = ifrDoc.querySelector('table.email-container') as HTMLElement;
+    expect(emailContainer).toBeTruthy();
+    expect(emailContainer.getAttribute('width')).toBe('680');
+    expect(emailContainer.style.maxWidth).toBe('680px');
+
+    // Verify exported HTML preserves full custom template structure, head styles and new width
+    const exportedHtml = editor.getHTML();
+    expect(exportedHtml).toContain('@media only screen and (max-width: 600px)');
+    expect(exportedHtml).toContain('.col-stack');
+    expect(exportedHtml).toContain('Premium Coffee Beans');
+    expect(exportedHtml).toContain('Freshly roasted artisanal whole bean coffee');
+    expect(exportedHtml).toContain('https://example.com/order');
+    expect(exportedHtml).toContain('Order Now');
+    expect(exportedHtml).toContain('Unsubscribe from this newsletter');
+    expect(exportedHtml).toContain('width="680"');
+    expect(exportedHtml).toContain('680px');
+
+    // 2. Change alignment to left
+    const leftAlignBtn = panelEl.querySelector('#grp-doc-align [data-align="left"]') as HTMLButtonElement;
+    expect(leftAlignBtn).toBeTruthy();
+    leftAlignBtn.click();
+
+    expect(editor.getJSON().settings.contentAlign).toBe('left');
+    expect(rowContent.getAttribute('align')).toBe('left');
+    expect(rowContent.style.margin).toBe('0px');
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('selects row on first click, selects column on second single click, and directly selects text on click', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+
+    const threeColHtml = `<!DOCTYPE html>
+<html>
+<body>
+  <table class="row row-3col" width="100%" role="presentation">
+    <tbody>
+      <tr>
+        <td>
+          <table class="row-content" width="600" role="presentation">
+            <tbody>
+              <tr>
+                <td class="column col-1" width="33.33%">
+                  <div class="card card-1" style="padding: 16px; background-color: #f8fafc;">
+                    <h3 style="margin: 0 0 8px 0;">Starter</h3>
+                    <p class="text-1" style="margin: 0;">Basic tier for beginners.</p>
+                  </div>
+                </td>
+                <td class="column col-2" width="33.33%">
+                  <div class="card card-2" style="padding: 16px; background-color: #f1f5f9;">
+                    <h3 style="margin: 0 0 8px 0;">Professional</h3>
+                    <p class="text-2" style="margin: 0;">Standard tier for professionals.</p>
+                  </div>
+                </td>
+                <td class="column col-3" width="33.33%">
+                  <div class="card card-3" style="padding: 16px; background-color: #ede9fe;">
+                    <h3 style="margin: 0 0 8px 0;">Enterprise</h3>
+                    <p class="text-3" style="margin: 0;">Full tier for organizations.</p>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>`;
+
+    editor.importHTML(threeColHtml);
+
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    expect(iframe).toBeTruthy();
+    const ifrDoc = iframe.contentDocument!;
+    const canvas = (editor as any).canvas;
+
+    const row = ifrDoc.querySelector('table.row-3col') as HTMLElement;
+    const col1 = ifrDoc.querySelector('td.col-1') as HTMLElement;
+    const col2 = ifrDoc.querySelector('td.col-2') as HTMLElement;
+    const card1 = ifrDoc.querySelector('.card-1') as HTMLElement;
+    const card2 = ifrDoc.querySelector('.card-2') as HTMLElement;
+    const text2 = ifrDoc.querySelector('.text-2') as HTMLElement;
+
+    expect(row).toBeTruthy();
+    expect(col1).toBeTruthy();
+    expect(col2).toBeTruthy();
+    expect(card1).toBeTruthy();
+
+    // 1. Initial State: nothing is selected
+    expect(canvas.activeMoveableUnit).toBeNull();
+
+    // 2. First Click on column 1 card background/padding:
+    //    Selects the Row!
+    card1.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.activeMoveableUnit).toBe(row);
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(row);
+
+    // 3. Second Single Click on column 1 card (with Row selected):
+    //    Selects column 1 directly on ONE click (no double-click needed)!
+    card1.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.activeMoveableUnit).toBe(col1);
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(col1);
+
+    // 4. Single Click on sibling column 2 card:
+    //    Switches directly to column 2!
+    card2.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.activeMoveableUnit).toBe(col2);
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(col2);
+
+    // 5. Click directly on text of the card:
+    //    Directly selects the text leaf on one single click!
+    text2.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(canvas.selectedElement).toBe(text2);
+    expect(ifrDoc.querySelector('.arch-selected-element')).toBe(text2);
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('sanitizes pasted rich HTML by stripping foreign CSS styles, classes, and Google Docs bloat', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+    const canvas = (editor as any).canvas;
+
+    const p = ifrDoc.querySelector('p') as HTMLElement;
+    expect(p).toBeTruthy();
+    canvas.enterTextEditMode(p, canvas.findMoveableUnit(p));
+    expect(canvas.isEditingText).toBe(true);
+
+    // Mock paste event with dirty external HTML
+    const dirtyHtml = `
+      <meta charset='utf-8'>
+      <b style="font-weight:normal;" id="docs-internal-guid-12345">
+        <span style="font-size:32px;font-family:'Comic Sans MS';color:#ff0000;background-color:#ffff00;" class="foreign-class">
+          Cleaned Text
+        </span>
+        <span style="font-weight:700;color:#0000ff;">
+          Bold Text
+        </span>
+      </b>
+    `;
+
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        getData: (format: string) => {
+          if (format === 'text/html') return dirtyHtml;
+          if (format === 'text/plain') return 'Cleaned Text Bold Text';
+          return '';
+        }
+      }
+    });
+
+    p.dispatchEvent(pasteEvent);
+
+    // Verify pasted content contains no foreign styles or classes
+    const html = p.innerHTML;
+    expect(html).toContain('Cleaned Text');
+    expect(html).toContain('Bold Text');
+    expect(html).toContain('<strong>');
+    expect(html).not.toContain('Comic Sans MS');
+    expect(html).not.toContain('font-size:32px');
+    expect(html).not.toContain('#ffff00');
+    expect(html).not.toContain('foreign-class');
+    expect(html).not.toContain('docs-internal-guid');
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('supports CKEditor-style fluid paragraph editing (Enter creates sibling paragraph, Backspace merges, Arrow traverses, no nested contenteditable)', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+
+    const multiParaHtml = `<!DOCTYPE html>
+<html>
+<body>
+  <table class="row" width="100%">
+    <tr>
+      <td>
+        <div class="para-box">
+          <p class="p-first" style="margin: 0 0 16px 0;">First paragraph text.</p>
+          <p class="p-nested">Outer paragraph text.</p>
+        </div>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    editor.importHTML(multiParaHtml);
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+    const canvas = (editor as any).canvas;
+
+    const pFirst = ifrDoc.querySelector('.p-first') as HTMLElement;
+    const pNested = ifrDoc.querySelector('.p-nested') as HTMLElement;
+
+    // Append nested child inside pNested and verify it never gets duplicate contenteditable
+    const pInner = ifrDoc.createElement('span');
+    pInner.className = 'p-inner';
+    pInner.textContent = ' (nested)';
+    pNested.appendChild(pInner);
+    canvas.enableDirectEditing(ifrDoc);
+
+    // 1. Verify no nested contenteditable in nested children of paragraph
+    expect(pNested.getAttribute('contenteditable')).toBe('true');
+    expect(pInner.getAttribute('contenteditable')).toBeNull();
+
+    // 2. Enter edit mode on pFirst
+    canvas.enterTextEditMode(pFirst, canvas.findMoveableUnit(pFirst));
+    expect(canvas.isEditingText).toBe(true);
+
+    // 3. Press Enter to create new sibling paragraph
+    const enterEv = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    ifrDoc.dispatchEvent(enterEv);
+
+    const siblingP = pFirst.nextElementSibling as HTMLElement;
+    expect(siblingP).toBeTruthy();
+    expect(siblingP.tagName.toLowerCase()).toBe('p');
+    expect(siblingP.getAttribute('contenteditable')).toBe('true');
+    expect(canvas.selectedElement).toBe(siblingP);
+
+    // 4. Press Backspace at start of the new paragraph merges it back
+    siblingP.innerHTML = '';
+    const backspaceEv = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
+    ifrDoc.dispatchEvent(backspaceEv);
+
+    expect(pFirst.nextElementSibling).not.toBe(siblingP);
+    expect(canvas.selectedElement).toBe(pFirst);
+
+    // 5. ArrowDown at end of pFirst navigates to next paragraph
+    const arrowDownEv = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+    ifrDoc.dispatchEvent(arrowDownEv);
+
+    expect(canvas.selectedElement).toBe(pNested);
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('renders the Pen button in top-right floating toolbar and toggles Free Text Edit Mode (Word Mode)', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+
+    const emailHtml = `<!DOCTYPE html>
+<html>
+<body>
+  <table class="row" width="100%">
+    <tr>
+      <td class="pad">
+        <p class="intro-p" style="margin: 0 0 16px 0;">Introductory text paragraph.</p>
+        <p class="body-p" style="margin: 0 0 16px 0;">Body description text.</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    editor.importHTML(emailHtml);
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+    const canvas = (editor as any).canvas;
+
+    const penBtn = testContainer.querySelector('.arch-btn--pen') as HTMLButtonElement;
+    expect(penBtn).toBeTruthy();
+    expect(editor.isPenEditMode()).toBe(false);
+
+    // 1. Click Pen button to activate Free Text Edit Mode (Word Mode)
+    penBtn.click();
+    expect(editor.isPenEditMode()).toBe(true);
+    expect(penBtn.classList.contains('is-active')).toBe(true);
+    expect(penBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(canvas.containerElement.classList.contains('arch-pen-edit-mode')).toBe(true);
+    expect(ifrDoc.body.classList.contains('arch-pen-edit-mode')).toBe(true);
+
+    // 2. Click paragraph directly inside iframe: enters text edit mode immediately without row selection
+    const introP = ifrDoc.querySelector('.intro-p') as HTMLElement;
+    introP.click();
+    expect(canvas.isEditingText).toBe(true);
+    expect(canvas.selectedElement).toBe(introP);
+
+    // Verify move handle and bottom action bar are suppressed in Pen Mode
+    expect(testContainer.querySelector('.arch-rge-move-handle')).toBeNull();
+    expect(testContainer.querySelector('.arch-rge-bottom-actions')).toBeNull();
+
+    // Verify mousedown does NOT create pointerDragCandidate in Pen Mode
+    const mousedownEv = new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 });
+    introP.dispatchEvent(mousedownEv);
+    expect(canvas.pointerDragCandidate).toBeNull();
+
+    // 3. Click Pen button again to exit Free Text Edit Mode
+    penBtn.click();
+    expect(editor.isPenEditMode()).toBe(false);
+    expect(penBtn.classList.contains('is-active')).toBe(false);
+    expect(penBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(canvas.containerElement.classList.contains('arch-pen-edit-mode')).toBe(false);
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('normalizes imported HTML snippet with empty paragraphs and loose text nodes, allowing Backspace/Delete without trapping', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+
+    const userSnippetHtml = `<!DOCTYPE html>
+<html>
+<body>
+  <table>
+    <tr>
+      <td class="pad" style="padding: 12px 20px;">
+        <p class="empty-top" style="margin: 0px; font-family: Arial, sans-serif; font-size: 12px; color: rgb(71, 85, 105); line-height: 1.6; text-align: left;"></p>
+        <p class="stage-title">Sponsorship process, it will work in three stages</p>
+        <div><br></div>1. Home Office: £611.&nbsp;<p></p>
+        <p class="stage-fee">2. Our fee: £2,450.</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    editor.importHTML(userSnippetHtml);
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+    const canvas = (editor as any).canvas;
+
+    // Verify empty paragraph at top is normalized with <br>
+    const emptyTop = ifrDoc.querySelector('.empty-top') as HTMLElement;
+    expect(emptyTop).toBeTruthy();
+    expect(emptyTop.getAttribute('contenteditable')).toBe('true');
+    expect(emptyTop.innerHTML.includes('<br>') || emptyTop.innerHTML.trim() === '').toBe(true);
+
+    // Verify loose text node was wrapped into an editable paragraph
+    const paragraphs = Array.from(ifrDoc.querySelectorAll('p'));
+    const homeOfficeP = paragraphs.find((p) => p.textContent?.includes('Home Office: £611'));
+    expect(homeOfficeP).toBeTruthy();
+    expect(homeOfficeP?.getAttribute('contenteditable')).toBe('true');
+
+    // Enter edit mode on the empty top paragraph
+    canvas.enterTextEditMode(emptyTop, canvas.findMoveableUnit(emptyTop));
+    expect(canvas.isEditingText).toBe(true);
+
+    // Press Backspace on empty paragraph with next sibling: removes it and focuses next sibling
+    const backspaceEv = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
+    ifrDoc.dispatchEvent(backspaceEv);
+
+    expect(ifrDoc.querySelector('.empty-top')).toBeNull();
+    const stageTitle = ifrDoc.querySelector('.stage-title') as HTMLElement;
+    expect(canvas.selectedElement).toBe(stageTitle);
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('only shows the floating text toolbar when text is actively selected, not on simple cursor click', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+
+    const emailHtml = `<!DOCTYPE html>
+<html>
+<body>
+  <p class="sample-text">Selectable paragraph text for testing toolbar visibility.</p>
+</body>
+</html>`;
+
+    editor.importHTML(emailHtml);
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+    const canvas = (editor as any).canvas;
+    const p = ifrDoc.querySelector('.sample-text') as HTMLElement;
+
+    // 1. Enter text edit mode without selecting text (simulating simple click / caret placement)
+    canvas.enterTextEditMode(p);
+    expect(canvas.isEditingText).toBe(true);
+    const textToolbar = testContainer.querySelector('.arch-rge-text-toolbar') as HTMLElement;
+    expect(textToolbar).toBeTruthy();
+    expect(textToolbar.classList.contains('is-selection-active')).toBe(false);
+
+    // 2. Select / highlight text inside the paragraph
+    const sel = ifrDoc.defaultView?.getSelection();
+    expect(sel).toBeTruthy();
+    const range = ifrDoc.createRange();
+    range.setStart(p.firstChild || p, 0);
+    range.setEnd(p.firstChild || p, 10);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+
+    canvas.syncTextToolbarVisibility();
+    expect(textToolbar.classList.contains('is-selection-active')).toBe(true);
+
+    // 3. Collapse selection to a single cursor position
+    sel?.collapseToStart();
+    canvas.syncTextToolbarVisibility();
+    expect(textToolbar.classList.contains('is-selection-active')).toBe(false);
+
+    editor.destroy();
+    testContainer.remove();
+  });
+
+  it('preserves multi-paragraph selection across p and h elements without dropping or triggering section drag, even at edge padding', () => {
+    const testContainer = document.createElement('div');
+    document.body.appendChild(testContainer);
+    const editor = ArchEmailEditor.create(testContainer);
+
+    const multiBlockSnippet = `<!DOCTYPE html>
+<html>
+<body>
+  <table class="row" width="100%">
+    <tr>
+      <td class="pad" style="padding: 12px 20px;">
+        <h2 class="block-h">Section Heading Title</h2>
+        <p class="block-p1">First paragraph of information.</p>
+        <p class="block-p2">Second paragraph with additional details.</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    editor.importHTML(multiBlockSnippet);
+    const iframe = testContainer.querySelector('iframe.arch-canvas-iframe') as HTMLIFrameElement;
+    const ifrDoc = iframe.contentDocument!;
+    const canvas = (editor as any).canvas;
+
+    const padCell = ifrDoc.querySelector('td.pad') as HTMLElement;
+    const h2 = ifrDoc.querySelector('.block-h') as HTMLElement;
+    const p1 = ifrDoc.querySelector('.block-p1') as HTMLElement;
+    const p2 = ifrDoc.querySelector('.block-p2') as HTMLElement;
+    expect(padCell).toBeTruthy();
+    expect(p1).toBeTruthy();
+    expect(p2).toBeTruthy();
+
+    // 1. Enter edit mode on the heading
+    canvas.enterTextEditMode(h2);
+    expect(canvas.isEditingText).toBe(true);
+    expect(ifrDoc.body.classList.contains('arch-is-editing-text')).toBe(true);
+
+    // 2. Select text starting from h2 across p1 to p2 (multi-element selection)
+    const sel = ifrDoc.defaultView?.getSelection()!;
+    const multiRange = ifrDoc.createRange();
+    multiRange.setStart(h2.firstChild || h2, 0);
+    multiRange.setEnd(p2.firstChild || p2, (p2.textContent || '').length);
+    sel.removeAllRanges();
+    sel.addRange(multiRange);
+
+    // Verify selection is non-collapsed and spans across elements
+    expect(sel.isCollapsed).toBe(false);
+    expect(sel.toString()).toContain('Section Heading Title');
+    expect(sel.toString()).toContain('Second paragraph with additional details');
+
+    // 3. Verify floating toolbar activates for multi-element selection
+    canvas.syncTextToolbarVisibility();
+    const textToolbar = testContainer.querySelector('.arch-rge-text-toolbar') as HTMLElement;
+    expect(textToolbar).toBeTruthy();
+    expect(textToolbar.classList.contains('is-selection-active')).toBe(true);
+
+    // 4. Test clicking at the edge of the text (e.g. td.pad padding):
+    // Must NOT exit text edit mode, must NOT prevent default, and must NOT create section drag candidate!
+    const edgeMousedown = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 5,
+      clientY: 5
+    });
+    padCell.dispatchEvent(edgeMousedown);
+    expect(canvas.isEditingText).toBe(true);
+    expect(canvas.pointerDragCandidate).toBeNull();
+
+    // 5. Simulate mousemove during drag selection: pointer drag must NOT hijack selection
+    canvas.handlePointerDragMove(50, 50);
+    expect(canvas.draggedUnit).toBeNull();
+    expect(sel.isCollapsed).toBe(false);
+
+    // 6. Test in Pen Edit Mode: mousedown anywhere in the cell preserves text editing and suppresses drag
+    editor.togglePenEditMode(true);
+    expect(editor.isPenEditMode()).toBe(true);
+    const p2Mousedown = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 20,
+      clientY: 30
+    });
+    p2.dispatchEvent(p2Mousedown);
+    expect(canvas.pointerDragCandidate).toBeNull();
+    expect(canvas.isEditingText).toBe(true);
+
+    editor.destroy();
+    testContainer.remove();
+  });
 });

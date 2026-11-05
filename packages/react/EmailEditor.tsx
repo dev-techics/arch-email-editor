@@ -52,6 +52,8 @@ export interface ReactEmailEditorRef {
   addSection: (section: PrebuiltSection) => void;
   /** Removes a modular section by id */
   removeSection: (id: string) => void;
+  /** Loads modular sections from a directory path containing sections.json */
+  loadSectionsFromPath: (path: string) => Promise<PrebuiltSection[]>;
   /** Gets the current sidebar position */
   getSidebarPosition: () => 'left' | 'right' | null;
   /** Moves the sidebar to the left or right side */
@@ -71,6 +73,7 @@ export const ReactEmailEditor = forwardRef<ReactEmailEditorRef, ReactEmailEditor
       customButtons,
       sections,
       customSections,
+      sectionsPath,
       onChange,
       onSelectBlock,
       className,
@@ -105,6 +108,7 @@ export const ReactEmailEditor = forwardRef<ReactEmailEditorRef, ReactEmailEditor
         customButtons,
         sections,
         customSections,
+        sectionsPath,
         onTemplateNameChange: (name) => onTemplateNameChangeRef.current?.(name),
         onChange: (doc) => onChangeRef.current?.(doc),
         onSelectBlock: (block) => onSelectBlockRef.current?.(block)
@@ -165,6 +169,9 @@ export const ReactEmailEditor = forwardRef<ReactEmailEditorRef, ReactEmailEditor
       },
       removeSection(id: string) {
         editorInstance.current?.removeSection(id);
+      },
+      loadSectionsFromPath(path: string) {
+        return editorInstance.current ? editorInstance.current.loadSectionsFromPath(path) : Promise.resolve([]);
       },
       getSidebarPosition() {
         return editorInstance.current ? editorInstance.current.getSidebarPosition() : null;

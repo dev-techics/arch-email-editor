@@ -27,7 +27,7 @@ import {
   buildLayerTree,
   classifyElementType,
   classifyUnitRole,
-  describeUnitForLayer,
+  cleanPastedContent,
   detectAxis,
   findEditableTextHost,
   findEnclosingColumn,
@@ -84,6 +84,7 @@ export interface CanvasEvents {
   onRemoveBlock?: (id: string) => void;
   onInsertBlockAt?: (type: BlockType, targetIndex: number) => void;
   onResolveSection?: (id: string) => PrebuiltSection | undefined;
+  onResolveSectionHtml?: (section: PrebuiltSection) => Promise<string>;
   onUndo?: () => void;
   onRedo?: () => void;
   /** Toggles the right sidebar; returns whether it is now collapsed. */
@@ -140,6 +141,7 @@ export class Canvas {
   private viewportMode: ViewportMode = 'desktop';
 private zoomLevel: number = 1;
   private isEditingText: boolean = false;
+  private isPenEditMode: boolean = false;
   private suppressNextClick: boolean = false;
   private iframeEventsAbortController: AbortController | null = null;
 
@@ -236,6 +238,12 @@ private zoomLevel: number = 1;
           <path d="m8 6-6 6 6 6"/>
         </svg>
       </button>
+      <button class="arch-floating-history-btn arch-btn--pen" type="button" title="Free text edit mode (Pen)" aria-label="Free text edit mode" aria-pressed="false">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
+          <path d="m15 5 4 4"/>
+        </svg>
+      </button>
       <span class="arch-floating-history-divider"></span>
       <button class="arch-floating-history-btn arch-btn--placeholder" type="button" title="Placeholders ({})" aria-label="Template strings" aria-haspopup="menu" aria-expanded="false">
         <span style="font-family: monospace; font-size: 13px; font-weight: 700; line-height: 1;">{}</span>
@@ -314,6 +322,11 @@ private zoomLevel: number = 1;
       } else {
         this.enterCodeMode();
       }
+    });
+
+    this.floatingHistory.querySelector<HTMLButtonElement>('.arch-btn--pen')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.togglePenEditMode();
     });
 
     this.containerElement.appendChild(this.iframe);
@@ -431,6 +444,63 @@ private zoomLevel: number = 1;
         this.enableDirectEditing(ifrDoc);
       }
     }
+  }
+
+  /**
+   * Toggles Free Text Edit Mode (Word / CKEditor mode).
+   * When enabled, content dragging, row/column/section sorting, displacement, and container selection
+   * are disabled. Clicking anywhere on text directly places the caret and allows typing freely.
+   */
+  public togglePenEditMode(enable?: boolean): boolean {
+    const next = typeof enable === 'boolean' ? enable : !this.isPenEditMode;
+    this.isPenEditMode = next;
+
+    const penBtn = this.floatingHistory?.querySelector<HTMLButtonElement>('.arch-btn--pen');
+    if (penBtn) {
+      penBtn.classList.toggle('is-active', this.isPenEditMode);
+      penBtn.setAttribute('aria-pressed', String(this.isPenEditMode));
+      penBtn.title = this.isPenEditMode ? 'Exit free text edit mode (Pen active)' : 'Free text edit mode (Pen)';
+    }
+
+    const ifrDoc = this.iframe.contentDocument;
+
+    if (this.isPenEditMode) {
+      this.containerElement.classList.add('arch-pen-edit-mode');
+      if (ifrDoc?.body) {
+        ifrDoc.body.classList.add('arch-pen-edit-mode');
+      }
+      this.clearSelection();
+      this.clearHoverElements();
+      this.clearDropIndicators();
+      this.removeFloatingToolbar();
+      this.pointerDragCandidate = null;
+      this.draggedUnit = null;
+
+      if (ifrDoc) {
+        this.enableDirectEditing(ifrDoc);
+      }
+    } else {
+      this.containerElement.classList.remove('arch-pen-edit-mode');
+      if (ifrDoc?.body) {
+        ifrDoc.body.classList.remove('arch-pen-edit-mode');
+      }
+      this.exitTextEditMode();
+      this.clearSelection();
+    }
+
+    return this.isPenEditMode;
+  }
+
+  public isPenModeActive(): boolean {
+    return this.isPenEditMode;
+  }
+
+  public getSelectedElement(): HTMLElement | null {
+    return this.selectedElement;
+  }
+
+  public getActiveMoveableUnit(): HTMLElement | null {
+    return this.activeMoveableUnit;
   }
 
   private enterCodeMode(): void {
@@ -1109,6 +1179,56 @@ private zoomLevel: number = 1;
   }
 
   /**
+   * Updates visibility of the floating text toolbar.
+   * Only displays the formatting toolbar when the user has actively selected/highlighted text
+   * inside the editable text host (like Notion / Medium / Word), or when interacting with a toolbar popover.
+   */
+  public syncTextToolbarVisibility(): void {
+    if (!this.textToolbar) return;
+    const ifrDoc = this.iframe.contentDocument;
+    if (!ifrDoc || !this.isEditingText) {
+      this.textToolbar.classList.remove('is-selection-active');
+      return;
+    }
+
+    const host = this.selectedElement;
+    if (!host) {
+      this.textToolbar.classList.remove('is-selection-active');
+      return;
+    }
+
+    // If a popover or picker inside the toolbar is currently open, keep toolbar visible
+    const isPickerOpen = Boolean(
+      this.textToolbar.querySelector(
+        '.arch-tb-more-dropdown:not([style*="display: none"]), .arch-align-dropdown:not([style*="display: none"]), .arch-special-char-popover, .arch-emoji-popover'
+      ) || (this.linkPopover && this.linkPopover.style.display !== 'none')
+    );
+    if (isPickerOpen) {
+      this.textToolbar.classList.add('is-selection-active');
+      return;
+    }
+
+    const sel = ifrDoc.getSelection();
+    const hasSelection = Boolean(
+      sel &&
+      !sel.isCollapsed &&
+      sel.rangeCount > 0 &&
+      (sel.toString() || '').trim().length > 0 &&
+      (host.contains(sel.anchorNode) ||
+        host.contains(sel.focusNode) ||
+        (this.activeMoveableUnit && this.activeMoveableUnit.contains(sel.anchorNode)) ||
+        (this.isPenEditMode && ifrDoc.body.contains(sel.anchorNode)))
+    );
+
+    if (hasSelection) {
+      this.textToolbar.classList.add('is-selection-active');
+      this.syncHUDPosition();
+    } else {
+      this.textToolbar.classList.remove('is-selection-active');
+    }
+  }
+
+  /**
    * Binds click, pointer-drag, and palette HTML5 drop events on the outer canvas container & overlay shield.
    */
   private bindOuterEvents(): void {
@@ -1231,6 +1351,18 @@ private zoomLevel: number = 1;
     if (!cand.active) {
       if (Math.hypot(dx, dy) < 5) return;
 
+      // In Pen Edit Mode, or if the user is actively drag-selecting text, NEVER activate container pointer drag!
+      if (this.isPenEditMode) {
+        this.pointerDragCandidate = null;
+        return;
+      }
+      const ifrDoc = this.iframe.contentDocument;
+      const sel = ifrDoc?.getSelection();
+      if (sel && !sel.isCollapsed && (sel.toString() || '').trim().length > 0) {
+        this.pointerDragCandidate = null;
+        return;
+      }
+
       this.selectUnit(
         this.selectedElement && cand.unit.contains(this.selectedElement) ? this.selectedElement : cand.unit,
         cand.unit
@@ -1243,7 +1375,6 @@ private zoomLevel: number = 1;
       this.draggedUnit.classList.add('arch-dragging-source');
 
       // Clear any accidental text selection inside iframe so browser never drags text nodes
-      const ifrDoc = this.iframe.contentDocument;
       ifrDoc?.getSelection()?.removeAllRanges();
       if (ifrDoc?.activeElement && ifrDoc.activeElement instanceof HTMLElement) {
         ifrDoc.activeElement.blur();
@@ -1561,20 +1692,49 @@ private zoomLevel: number = 1;
           return;
         }
         if (hit) {
-          // Entry threshold on tall neighbors (`height >= 140px`): require crossing at least 15% (up to 24px)
-          // past the shared edge before flipping the slot, preventing 1px boundary jumps.
-          const r = this.getSlotRect(hit);
-          const sIdx = peers.indexOf(activeMoveUnit);
-          const hIdx = peers.indexOf(hit);
-          if (hit !== this.hoveredDropTarget && r.height >= 140 && Math.abs(hIdx - sIdx) === 1) {
-            const margin = Math.min(24, r.height * 0.15);
-            const entered =
-              hIdx > sIdx ? iframeRelativeY >= r.top + margin : iframeRelativeY <= r.bottom - margin;
-            if (!entered) {
-              return;
+          const isTargetEmptySlot = Boolean(
+            targetUnit &&
+              (targetUnit.classList.contains('arch-empty-col-placeholder') ||
+                isColumnElement(targetUnit) ||
+                targetUnit.querySelector('.arch-empty-col-placeholder, [data-arch-placeholder]'))
+          );
+          const isRawTargetPlaceholder = Boolean(
+            rawTarget.closest('.arch-empty-col-placeholder, [data-arch-placeholder]') ||
+              findEnclosingColumn(rawTarget)?.querySelector('.arch-empty-col-placeholder')
+          );
+          const isHitEmptyRow = Boolean(
+            hit.querySelector('.arch-empty-col-placeholder, [data-arch-placeholder]')
+          );
+
+          if (isTargetEmptySlot || isRawTargetPlaceholder || isHitEmptyRow) {
+            // Keep `targetUnit` as resolved (the empty column slot) or find the column inside `hit`
+            if (!targetUnit || targetUnit === hit || isRowElement(targetUnit)) {
+              const cols = Array.from(hit.querySelectorAll<HTMLElement>('td.column, th.column, div.column'));
+              if (cols.length > 0) {
+                const matchingCol =
+                  cols.find((c) => {
+                    const r = this.getSlotRect(c);
+                    return iframeRelativeX >= r.left && iframeRelativeX <= r.right;
+                  }) || cols[0];
+                targetUnit = matchingCol;
+              }
             }
+          } else {
+            // Entry threshold on tall neighbors (`height >= 140px`): require crossing at least 15% (up to 24px)
+            // past the shared edge before flipping the slot, preventing 1px boundary jumps.
+            const r = this.getSlotRect(hit);
+            const sIdx = peers.indexOf(activeMoveUnit);
+            const hIdx = peers.indexOf(hit);
+            if (hit !== this.hoveredDropTarget && r.height >= 140 && Math.abs(hIdx - sIdx) === 1) {
+              const margin = Math.min(24, r.height * 0.15);
+              const entered =
+                hIdx > sIdx ? iframeRelativeY >= r.top + margin : iframeRelativeY <= r.bottom - margin;
+              if (!entered) {
+                return;
+              }
+            }
+            targetUnit = hit;
           }
-          targetUnit = hit;
         } else if (this.hoveredDropTarget && peers.includes(this.hoveredDropTarget)) {
           return; // pointer in a gap between siblings: keep the current slot (no flicker)
         }
@@ -1598,6 +1758,12 @@ private zoomLevel: number = 1;
     }
 
     let rect = this.getSlotRect(targetUnit);
+    const placeholderEl = targetUnit.classList.contains('arch-empty-col-placeholder')
+      ? targetUnit
+      : targetUnit.querySelector<HTMLElement>('.arch-empty-col-placeholder, [data-arch-placeholder]');
+    if (placeholderEl) {
+      rect = this.getSlotRect(placeholderEl);
+    }
 
     const isHorizontalInitial =
       Boolean(targetUnit && activeMoveUnit && detectAxis(targetUnit) === 'horizontal' && isHorizontalDrag);
@@ -1662,7 +1828,13 @@ private zoomLevel: number = 1;
     this.hoveredDropTarget = targetUnit;
     this.hoveredDropPosition = nextPosition;
 
+    const isTargetEmptySlot = Boolean(
+      targetUnit.classList.contains('arch-empty-col-placeholder') ||
+        targetUnit.querySelector('.arch-empty-col-placeholder, [data-arch-placeholder]')
+    );
+
     const isDisplacingSiblings = Boolean(
+      !isTargetEmptySlot &&
       effectiveActiveUnit &&
         effectiveActiveUnit.parentElement === targetUnit.parentElement &&
         detectAxis(effectiveActiveUnit) === detectAxis(targetUnit)
@@ -1904,7 +2076,7 @@ private zoomLevel: number = 1;
    * Renders the crisp Figma `#0d99ff` Auto-Layout Insertion Line with circular end-caps and slot pill in `overlayLayer`.
    */
   private renderFigmaDropIndicator(
-    targetUnit: HTMLElement,
+    _targetUnit: HTMLElement,
     unitRect: DOMRect,
     isBefore: boolean,
     isHorizontal: boolean
@@ -1917,20 +2089,19 @@ private zoomLevel: number = 1;
     const ind = document.createElement('div');
     ind.className = `arch-figma-drop-indicator ${isHorizontal ? 'arch-figma-drop-indicator--vertical' : ''}`;
 
-    const desc = describeUnitForLayer(targetUnit);
-    const parentCol = targetUnit.closest<HTMLElement>('td.column, th.column, div.column');
-    const parentRow = targetUnit.closest<HTMLElement>('table.row, section');
-    const rowLabel = parentRow ? describeUnitForLayer(parentRow).label : '';
-    const colLabel = parentCol ? describeUnitForLayer(parentCol).label : '';
-    const contextPath = [rowLabel, colLabel].filter(Boolean).join(' › ');
-    const isColumnSlot = isColumnElement(targetUnit) || targetUnit.classList.contains('arch-empty-col-placeholder');
-    const pillText = isColumnSlot
-      ? `Drop into ${colLabel || desc.label}`
-      : `${isBefore ? 'Before' : 'After'} ${desc.label}${contextPath ? ` in ${contextPath}` : ''}`;
+    ind.innerHTML = `<span class="arch-figma-drop-pill">Drop Here</span>`;
 
-    ind.innerHTML = `<span class="arch-figma-drop-pill">${pillText}</span>`;
+    const hasPlaceholder = Boolean(
+      _targetUnit.classList.contains('arch-empty-col-placeholder') ||
+        _targetUnit.querySelector('.arch-empty-col-placeholder, [data-arch-placeholder]')
+    );
 
-    if (isHorizontal) {
+    if (hasPlaceholder) {
+      const y = offsetY + unitRect.top + unitRect.height / 2;
+      ind.style.left = `${offsetX + unitRect.left + 8}px`;
+      ind.style.top = `${y}px`;
+      ind.style.width = `${Math.max(40, unitRect.width - 16)}px`;
+    } else if (isHorizontal) {
       const x = offsetX + (isBefore ? unitRect.left : unitRect.right);
       ind.style.left = `${x}px`;
       ind.style.top = `${offsetY + unitRect.top}px`;
@@ -2012,9 +2183,18 @@ private zoomLevel: number = 1;
     if (data.startsWith('arch-section:') || data.startsWith('section:')) {
       const sectionId = data.replace(/^(arch-)?section:/, '');
       const section = this.events.onResolveSection?.(sectionId);
-      if (section && section.html) {
-        this.insertRowLayout(section.html, targetUnit, position);
-        return;
+      if (section) {
+        if (section.html) {
+          this.insertRowLayout(section.html, targetUnit, position);
+          return;
+        } else if (this.events.onResolveSectionHtml) {
+          this.events.onResolveSectionHtml(section).then((html) => {
+            if (html) {
+              this.insertRowLayout(html, targetUnit, position);
+            }
+          });
+          return;
+        }
       }
     }
 
@@ -2175,13 +2355,13 @@ private zoomLevel: number = 1;
         outline: none !important;
         -webkit-tap-highlight-color: transparent !important;
       }
-      [contenteditable="true"]:not(.arch-editing-text) {
+      body:not(.arch-is-editing-text):not(.arch-pen-edit-mode) [contenteditable="true"]:not(.arch-editing-text) {
         cursor: default !important;
         user-select: none !important;
         -webkit-user-select: none !important;
         caret-color: transparent !important;
       }
-      [contenteditable="true"]:not(.arch-editing-text) *:not(.arch-editing-text):not(.arch-editing-text *) {
+      body:not(.arch-is-editing-text):not(.arch-pen-edit-mode) [contenteditable="true"]:not(.arch-editing-text) *:not(.arch-editing-text):not(.arch-editing-text *) {
         cursor: inherit;
         caret-color: transparent !important;
       }
@@ -2196,10 +2376,69 @@ private zoomLevel: number = 1;
         min-height: 1.2em !important;
         display: block;
       }
-      [contenteditable="true"]:empty {
+      td.arch-editing-text,
+      th.arch-editing-text {
+        display: table-cell !important;
+      }
+      body.arch-is-editing-text [contenteditable="true"],
+      body.arch-is-editing-text p,
+      body.arch-is-editing-text h1,
+      body.arch-is-editing-text h2,
+      body.arch-is-editing-text h3,
+      body.arch-is-editing-text h4,
+      body.arch-is-editing-text h5,
+      body.arch-is-editing-text h6,
+      body.arch-is-editing-text li,
+      body.arch-is-editing-text blockquote,
+      body.arch-is-editing-text td,
+      body.arch-is-editing-text div,
+      body.arch-pen-edit-mode [contenteditable="true"],
+      body.arch-pen-edit-mode p,
+      body.arch-pen-edit-mode h1,
+      body.arch-pen-edit-mode h2,
+      body.arch-pen-edit-mode h3,
+      body.arch-pen-edit-mode h4,
+      body.arch-pen-edit-mode h5,
+      body.arch-pen-edit-mode h6,
+      body.arch-pen-edit-mode li,
+      body.arch-pen-edit-mode blockquote,
+      body.arch-pen-edit-mode td,
+      body.arch-pen-edit-mode div {
+        user-select: text !important;
+        -webkit-user-select: text !important;
+        cursor: text !important;
+      }
+      p[contenteditable="true"]:empty,
+      p:empty {
+        min-height: 1.4em !important;
+        display: block !important;
+        width: 100% !important;
+      }
+      [contenteditable="true"]:empty:not(p):not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) {
         min-height: 1.2em !important;
         display: inline-block;
         min-width: 20px;
+      }
+      body.arch-pen-edit-mode [contenteditable="true"] {
+        cursor: text !important;
+      }
+      body.arch-pen-edit-mode .arch-editing-text {
+        outline: none !important;
+      }
+      body.arch-is-editing-text ::selection,
+      body.arch-pen-edit-mode ::selection {
+        background-color: #7747ff !important;
+        color: #ffffff !important;
+      }
+      body.arch-pen-edit-mode .arch-hover-element {
+        outline: none !important;
+      }
+      body.arch-pen-edit-mode .arch-selected-element:not(.arch-editing-text) {
+        outline: none !important;
+      }
+      body.arch-pen-edit-mode .arch-col-displace-ready {
+        transition: none !important;
+        transform: none !important;
       }
       .arch-editing-text *:not(.arch-selected-element),
       [contenteditable="true"].arch-editing-text *:not(.arch-selected-element) {
@@ -2400,6 +2639,30 @@ private zoomLevel: number = 1;
       doc.body.setAttribute('spellcheck', this.spellcheck ? 'true' : 'false');
       if (this.spellcheck && !doc.body.getAttribute('lang')) doc.body.setAttribute('lang', 'en');
     }
+
+    // Normalize empty <p> tags so they are clickable full-width blocks instead of 0px collapsed
+    doc.body.querySelectorAll<HTMLElement>('p').forEach((p) => {
+      if (!p.innerHTML.trim()) {
+        p.innerHTML = '<br>';
+      }
+    });
+
+    // Wrap loose non-empty text nodes inside block containers (td, div) into standard <p> elements
+    const blockContainers = doc.body.querySelectorAll<HTMLElement>('td, div');
+    blockContainers.forEach((container) => {
+      if (container.querySelector('p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote')) {
+        const childNodes = Array.from(container.childNodes);
+        for (const node of childNodes) {
+          if (node.nodeType === 3 && node.textContent && node.textContent.trim().length > 0) {
+            const p = doc.createElement('p');
+            p.setAttribute('style', 'margin: 0; margin-bottom: 16px;');
+            p.textContent = node.textContent;
+            container.replaceChild(p, node);
+          }
+        }
+      }
+    });
+
     const candidates = doc.body.querySelectorAll<HTMLElement>(
       'h1, h2, h3, h4, h5, h6, p, li, blockquote, a, span, div, td, th'
     );
@@ -2464,13 +2727,60 @@ private zoomLevel: number = 1;
           return;
         }
 
-        // If user is in Text Edit Mode inside the active editing host, allow normal mouse drag-selection of text!
-        if (this.isEditingText && Boolean(target.closest('.arch-editing-text'))) {
+        if (this.isPenEditMode) {
+          // In Pen Edit Mode, NEVER initiate container pointer drag or section movement!
+          // Allow normal native caret focus, drag-selection across paragraphs, and typing freely.
+          this.pointerDragCandidate = null;
+          const host =
+            target.closest<HTMLElement>('[contenteditable="true"]') ||
+            (isEditableTextHost(target) ? target : null) ||
+            target.closest<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, blockquote, a, span') ||
+            target.querySelector<HTMLElement>('[contenteditable="true"], p, h1, h2, h3, h4, h5, h6');
+          if (host) {
+            const editableHost =
+              host.getAttribute('contenteditable') === 'true'
+                ? host
+                : host.closest<HTMLElement>('[contenteditable="true"]') || host;
+            if (this.selectedElement !== editableHost || !this.isEditingText) {
+              this.enterTextEditMode(editableHost, editableHost, {
+                clientX: e.clientX,
+                clientY: e.clientY
+              });
+            }
+          }
           return;
         }
 
-        // If user was editing text and clicked outside, exit edit mode
         if (this.isEditingText) {
+          const isInsideActiveUnit = Boolean(
+            (this.activeMoveableUnit && this.activeMoveableUnit.contains(target)) ||
+            (this.selectedElement && (this.selectedElement.contains(target) || target.contains(this.selectedElement))) ||
+            target.closest('.arch-editing-text')
+          );
+          const isTextTarget = Boolean(
+            target.closest('[contenteditable="true"], p, h1, h2, h3, h4, h5, h6, li, blockquote, a, span') ||
+            target.querySelector('[contenteditable="true"], p, h1, h2, h3, h4, h5, h6')
+          );
+
+          if (isInsideActiveUnit || isTextTarget) {
+            // User is clicking at the edge of text (cell padding), on sibling paragraphs/headings,
+            // or selecting text across multiple paragraphs within the block/cell:
+            // NEVER exit text edit mode, NEVER prevent default, and NEVER create a section pointer drag candidate!
+            const textHost =
+              target.closest<HTMLElement>('[contenteditable="true"]') ||
+              target.closest<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, blockquote') ||
+              target.querySelector<HTMLElement>('[contenteditable="true"], p, h1, h2, h3, h4, h5, h6');
+            if (textHost && textHost !== this.selectedElement) {
+              const activeUnit = this.activeMoveableUnit || this.findMoveableUnit(textHost);
+              this.enterTextEditMode(textHost, activeUnit, {
+                clientX: e.clientX,
+                clientY: e.clientY
+              });
+            }
+            return;
+          }
+
+          // User clicked completely outside the text block into another unrelated component/section
           this.exitTextEditMode();
         }
 
@@ -2522,8 +2832,10 @@ private zoomLevel: number = 1;
           this.finishElementResize();
           return;
         }
-        if (!this.pointerDragCandidate) return;
-        this.finishPointerDrag();
+        if (this.pointerDragCandidate) this.finishPointerDrag();
+        if (this.isEditingText) {
+          setTimeout(() => this.syncTextToolbarVisibility(), 0);
+        }
       },
       { signal }
     );
@@ -2531,7 +2843,7 @@ private zoomLevel: number = 1;
     doc.addEventListener(
       'mouseover',
       (e) => {
-        if (this.draggedUnit || this.pointerDragCandidate?.active) return;
+        if (this.draggedUnit || this.pointerDragCandidate?.active || this.isPenEditMode) return;
         const target = e.target as HTMLElement | null;
         if (!target || target.tagName.toLowerCase() === 'body' || target.tagName.toLowerCase() === 'html' || target === doc.body) {
           this.clearHoverElements(doc);
@@ -2601,9 +2913,22 @@ private zoomLevel: number = 1;
       'keyup',
       () => {
         this.syncHUDPosition();
+        if (this.isEditingText) {
+          this.syncTextToolbarVisibility();
+        }
         if (this.spellcheck) {
           clearTimeout(this.spellcheckDebounce);
           this.spellcheckDebounce = setTimeout(() => this.runSpellcheck(), 150);
+        }
+      },
+      { signal }
+    );
+
+    doc.addEventListener(
+      'selectionchange',
+      () => {
+        if (this.isEditingText) {
+          this.syncTextToolbarVisibility();
         }
       },
       { signal }
@@ -2619,8 +2944,8 @@ private zoomLevel: number = 1;
 
     doc.addEventListener(
       'paste',
-      () => {
-        setTimeout(() => this.syncHUDPosition(), 0);
+      (e: ClipboardEvent) => {
+        this.handleIframePaste(e, doc);
       },
       { signal }
     );
@@ -2676,13 +3001,252 @@ private zoomLevel: number = 1;
 
         this.handleHistoryShortcut(e, doc.activeElement as HTMLElement | null);
 
-        const active = doc.activeElement as HTMLElement | null;
+        const active = (this.isEditingText && this.selectedElement ? this.selectedElement : doc.activeElement) as HTMLElement | null;
         if (!active || active.getAttribute('contenteditable') !== 'true') return;
 
-        if (e.key === 'Backspace' || e.key === 'Delete') {
-          const text = active.textContent || '';
-          if (text.length === 0) {
-            e.preventDefault();
+        // CKEditor-style fluid paragraph editing (Enter splits/creates paragraph, Backspace merges, ArrowUp/Down traverses)
+        const tag = active.tagName.toLowerCase();
+        const isBlockText = tag === 'p' || /^h[1-6]$/.test(tag);
+
+        if (isBlockText && e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          const win = doc.defaultView || window;
+          const sel = win.getSelection();
+          let afterContent: DocumentFragment | null = null;
+          if (sel && sel.rangeCount > 0) {
+            const range = sel.getRangeAt(0);
+            const splitRange = range.cloneRange();
+            splitRange.selectNodeContents(active);
+            splitRange.setStart(range.endContainer, range.endOffset);
+            afterContent = splitRange.extractContents();
+          }
+
+          const newP = doc.createElement('p');
+          const existingStyle = active.getAttribute('style');
+          if (existingStyle) {
+            newP.setAttribute('style', existingStyle);
+          } else {
+            newP.setAttribute('style', 'margin: 0; margin-bottom: 16px;');
+          }
+          newP.setAttribute('contenteditable', 'true');
+          newP.setAttribute('spellcheck', this.spellcheck ? 'true' : 'false');
+          if (this.spellcheck) newP.setAttribute('lang', 'en');
+
+          if (afterContent && afterContent.textContent && afterContent.textContent.trim().length > 0) {
+            newP.appendChild(afterContent);
+          } else {
+            newP.appendChild(doc.createElement('br'));
+          }
+
+          if (!active.innerHTML.trim()) {
+            active.innerHTML = '<br>';
+          }
+
+          active.insertAdjacentElement('afterend', newP);
+
+          this.enterTextEditMode(newP, this.findMoveableUnit(newP));
+          const newSel = win.getSelection();
+          if (newSel) {
+            const r = doc.createRange();
+            r.setStart(newP, 0);
+            r.collapse(true);
+            newSel.removeAllRanges();
+            newSel.addRange(r);
+          }
+
+          active.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+          this.syncHUDPosition();
+          return;
+        }
+
+        if (isBlockText && e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+          const win = doc.defaultView || window;
+          const sel = win.getSelection();
+          const activeText = active.textContent?.trim() || '';
+          const isEmptyBlock = activeText.length === 0;
+
+          let isAtStart = isEmptyBlock;
+          if (!isAtStart && sel && sel.isCollapsed && sel.rangeCount > 0) {
+            const range = sel.getRangeAt(0);
+            isAtStart =
+              (range.startContainer === active && range.startOffset === 0) ||
+              (range.startContainer === active.firstChild && range.startOffset === 0);
+          }
+
+          if (isAtStart) {
+            let prev = active.previousElementSibling as HTMLElement | null;
+            while (prev && prev.tagName.toLowerCase() !== 'p' && !/^h[1-6]$/.test(prev.tagName.toLowerCase())) {
+              prev = prev.previousElementSibling as HTMLElement | null;
+            }
+
+            if (prev && prev.getAttribute('contenteditable') === 'true') {
+              e.preventDefault();
+              const prevLen = prev.childNodes.length;
+
+              if (activeText.length > 0) {
+                while (active.firstChild) {
+                  prev.appendChild(active.firstChild);
+                }
+              }
+              const activeUnit = this.findMoveableUnit(active);
+              active.remove();
+
+              this.enterTextEditMode(prev, activeUnit);
+              const newSel = win.getSelection();
+              if (newSel) {
+                const r = doc.createRange();
+                if (prev.childNodes.length > prevLen) {
+                  r.setStart(prev, prevLen);
+                } else {
+                  r.selectNodeContents(prev);
+                  r.collapse(false);
+                }
+                newSel.removeAllRanges();
+                newSel.addRange(r);
+              }
+
+              prev.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+              this.syncHUDPosition();
+              return;
+            } else if (!prev) {
+              // At very start of block with no prev sibling: if active paragraph is empty, focus next paragraph and remove active
+              if (isEmptyBlock) {
+                let next = active.nextElementSibling as HTMLElement | null;
+                while (next && next.tagName.toLowerCase() !== 'p' && !/^h[1-6]$/.test(next.tagName.toLowerCase())) {
+                  next = next.nextElementSibling as HTMLElement | null;
+                }
+                if (next && next.getAttribute('contenteditable') === 'true') {
+                  e.preventDefault();
+                  const activeUnit = this.findMoveableUnit(active);
+                  active.remove();
+                  this.enterTextEditMode(next, activeUnit);
+                  const newSel = win.getSelection();
+                  if (newSel) {
+                    const r = doc.createRange();
+                    r.setStart(next, 0);
+                    r.collapse(true);
+                    newSel.removeAllRanges();
+                    newSel.addRange(r);
+                  }
+                  next.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+                  this.syncHUDPosition();
+                  return;
+                }
+              }
+            }
+          }
+        }
+
+        if (isBlockText && e.key === 'Delete' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+          const win = doc.defaultView || window;
+          const sel = win.getSelection();
+          const activeText = active.textContent?.trim() || '';
+          const isEmptyBlock = activeText.length === 0;
+
+          let isAtEnd = isEmptyBlock;
+          if (!isAtEnd && sel && sel.isCollapsed && sel.rangeCount > 0) {
+            const range = sel.getRangeAt(0);
+            isAtEnd =
+              (range.endContainer === active && range.endOffset === active.childNodes.length) ||
+              (range.endContainer === active.lastChild &&
+                range.endOffset === (active.lastChild.textContent?.length || 0));
+          }
+
+          if (isAtEnd) {
+            let next = active.nextElementSibling as HTMLElement | null;
+            while (next && next.tagName.toLowerCase() !== 'p' && !/^h[1-6]$/.test(next.tagName.toLowerCase())) {
+              next = next.nextElementSibling as HTMLElement | null;
+            }
+
+            if (next && next.getAttribute('contenteditable') === 'true') {
+              e.preventDefault();
+              if (isEmptyBlock) {
+                const activeUnit = this.findMoveableUnit(active);
+                active.remove();
+                this.enterTextEditMode(next, activeUnit);
+                const newSel = win.getSelection();
+                if (newSel) {
+                  const r = doc.createRange();
+                  r.setStart(next, 0);
+                  r.collapse(true);
+                  newSel.removeAllRanges();
+                  newSel.addRange(r);
+                }
+              } else {
+                while (next.firstChild) {
+                  active.appendChild(next.firstChild);
+                }
+                next.remove();
+              }
+              active.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+              this.syncHUDPosition();
+              return;
+            }
+          }
+        }
+
+        if (isBlockText && e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.metaKey) {
+          const win = doc.defaultView || window;
+          const sel = win.getSelection();
+          if (sel && sel.isCollapsed && sel.rangeCount > 0) {
+            const range = sel.getRangeAt(0);
+            const isAtEnd =
+              (range.endContainer === active && range.endOffset === active.childNodes.length) ||
+              (range.endContainer === active.lastChild &&
+                range.endOffset === (active.lastChild.textContent?.length || 0));
+
+            if (isAtEnd) {
+              let next = active.nextElementSibling as HTMLElement | null;
+              while (next && next.tagName.toLowerCase() !== 'p' && !/^h[1-6]$/.test(next.tagName.toLowerCase())) {
+                next = next.nextElementSibling as HTMLElement | null;
+              }
+              if (next && next.getAttribute('contenteditable') === 'true') {
+                e.preventDefault();
+                this.enterTextEditMode(next, this.findMoveableUnit(next));
+                const newSel = win.getSelection();
+                if (newSel) {
+                  const r = doc.createRange();
+                  r.setStart(next, 0);
+                  r.collapse(true);
+                  newSel.removeAllRanges();
+                  newSel.addRange(r);
+                }
+                this.syncHUDPosition();
+                return;
+              }
+            }
+          }
+        }
+
+        if (isBlockText && e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.metaKey) {
+          const win = doc.defaultView || window;
+          const sel = win.getSelection();
+          if (sel && sel.isCollapsed && sel.rangeCount > 0) {
+            const range = sel.getRangeAt(0);
+            const isAtStart =
+              (range.startContainer === active && range.startOffset === 0) ||
+              (range.startContainer === active.firstChild && range.startOffset === 0);
+
+            if (isAtStart) {
+              let prev = active.previousElementSibling as HTMLElement | null;
+              while (prev && prev.tagName.toLowerCase() !== 'p' && !/^h[1-6]$/.test(prev.tagName.toLowerCase())) {
+                prev = prev.previousElementSibling as HTMLElement | null;
+              }
+              if (prev && prev.getAttribute('contenteditable') === 'true') {
+                e.preventDefault();
+                this.enterTextEditMode(prev, this.findMoveableUnit(prev));
+                const newSel = win.getSelection();
+                if (newSel) {
+                  const r = doc.createRange();
+                  r.selectNodeContents(prev);
+                  r.collapse(false);
+                  newSel.removeAllRanges();
+                  newSel.addRange(r);
+                }
+                this.syncHUDPosition();
+                return;
+              }
+            }
           }
         }
       },
@@ -2802,9 +3366,21 @@ private zoomLevel: number = 1;
 
     if (this.activeMoveableUnit !== activeUnit) {
       this.selectUnit(host, activeUnit);
+    } else if (this.selectedElement !== host) {
+      if (this.selectedElement) {
+        this.selectedElement.classList.remove('arch-editing-text');
+        this.selectedElement.classList.remove('arch-selected-element');
+      }
+      this.selectedElement = host;
+      const info = this.extractElementInfo(host, activeUnit);
+      this.events.onSelectElement(info);
     }
 
     this.isEditingText = true;
+    const ifrDoc = this.iframe.contentDocument;
+    if (ifrDoc?.body) {
+      ifrDoc.body.classList.add('arch-is-editing-text');
+    }
     host.classList.add('arch-editing-text');
     host.classList.add('arch-selected-element');
     if (activeUnit && activeUnit !== host) {
@@ -2907,6 +3483,7 @@ private zoomLevel: number = 1;
     }
 
     this.renderFloatingToolbar(activeUnit, host);
+    this.syncTextToolbarVisibility();
   }
 
   /**
@@ -2914,9 +3491,15 @@ private zoomLevel: number = 1;
    */
   public exitTextEditMode(): void {
     this.hideLinkPopover();
+    if (this.textToolbar) {
+      this.textToolbar.classList.remove('is-selection-active');
+    }
     if (!this.isEditingText) return;
     this.isEditingText = false;
     const ifrDoc = this.iframe.contentDocument;
+    if (ifrDoc?.body) {
+      ifrDoc.body.classList.remove('arch-is-editing-text');
+    }
     if (ifrDoc) {
       ifrDoc.querySelectorAll('.arch-editing-text').forEach((el) => {
         el.classList.remove('arch-editing-text');
@@ -2935,6 +3518,95 @@ private zoomLevel: number = 1;
       this.activeMoveableUnit.classList.add('arch-selected-element');
       this.renderFloatingToolbar(this.activeMoveableUnit, this.selectedElement || this.activeMoveableUnit);
     }
+  }
+
+  /**
+   * Intercepts paste events inside the canvas iframe to sanitize clipboard content.
+   * Strips all foreign inline CSS styles, external fonts, classes, IDs, and Google Docs/Word bloat,
+   * while preserving semantic formatting (<strong>, <em>, <a>) so pasted text naturally inherits
+   * the email template's typography and color scheme.
+   */
+  private handleIframePaste(e: ClipboardEvent, doc: Document): void {
+    if (this.readOnly) {
+      e.preventDefault();
+      return;
+    }
+
+    const isEl = (node: any): node is HTMLElement => Boolean(node && node.nodeType === 1 && typeof node.closest === 'function');
+    const rawTarget = e.target;
+    const target =
+      isEl(rawTarget)
+        ? rawTarget
+        : (isEl(doc.activeElement) ? doc.activeElement : null) ||
+          (isEl(this.selectedElement) ? this.selectedElement : null);
+    const host =
+      (isEl(target) ? target.closest<HTMLElement>('[contenteditable="true"]') : null) ||
+      (isEl(this.selectedElement) ? this.selectedElement.closest<HTMLElement>('[contenteditable="true"]') || this.selectedElement : null);
+    if (!host) return;
+
+    e.preventDefault();
+
+    const clipboardData = e.clipboardData;
+    if (!clipboardData) return;
+
+    const rawHtml = clipboardData.getData('text/html');
+    const rawText = clipboardData.getData('text/plain');
+
+    const cleanResult = cleanPastedContent(rawHtml, rawText, host);
+    if (!cleanResult || !cleanResult.content) return;
+
+    let inserted = false;
+    try {
+      if (cleanResult.isHtml) {
+        inserted = doc.execCommand('insertHTML', false, cleanResult.content);
+      } else {
+        inserted = doc.execCommand('insertText', false, cleanResult.content);
+      }
+    } catch (_) {
+      inserted = false;
+    }
+
+    if (!inserted) {
+      const win = doc.defaultView || window;
+      const sel = win.getSelection();
+      let insertedViaRange = false;
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        if (host.contains(range.commonAncestorContainer)) {
+          range.deleteContents();
+          if (cleanResult.isHtml) {
+            const fragment = range.createContextualFragment(cleanResult.content);
+            const lastChild = fragment.lastChild;
+            range.insertNode(fragment);
+            if (lastChild) {
+              range.setStartAfter(lastChild);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+            }
+          } else {
+            const textNode = doc.createTextNode(cleanResult.content);
+            range.insertNode(textNode);
+            range.setStartAfter(textNode);
+            range.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          insertedViaRange = true;
+        }
+      }
+
+      if (!insertedViaRange && host) {
+        if (cleanResult.isHtml) {
+          host.innerHTML += cleanResult.content;
+        } else {
+          host.textContent += cleanResult.content;
+        }
+      }
+    }
+
+    host.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+    setTimeout(() => this.syncHUDPosition(), 0);
   }
 
   /** Handles direct content clicks before falling back to structural hierarchy selection. */
@@ -2970,6 +3642,43 @@ private zoomLevel: number = 1;
         this.showLinkPopover(anchor);
       } else {
         this.hideLinkPopover();
+      }
+      return;
+    }
+
+    if (this.isPenEditMode) {
+      const textHost = target.closest<HTMLElement>('[contenteditable="true"]') ||
+        (isEditableTextHost(target) ? target : null) ||
+        target.closest<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, blockquote, a, span');
+      if (textHost) {
+        const editableHost = textHost.getAttribute('contenteditable') === 'true'
+          ? textHost
+          : textHost.closest<HTMLElement>('[contenteditable="true"]') || textHost;
+        if (this.selectedElement !== editableHost || !this.isEditingText) {
+          this.enterTextEditMode(editableHost, editableHost, {
+            clientX: e.clientX,
+            clientY: e.clientY
+          });
+        }
+        if (anchor && anchor.tagName.toLowerCase() === 'a') {
+          this.showLinkPopover(anchor);
+        } else {
+          this.hideLinkPopover();
+        }
+        return;
+      }
+      if (target) {
+        const childP = target.querySelector<HTMLElement>('p, h1, h2, h3, h4, h5, h6, [contenteditable="true"]');
+        if (childP) {
+          const editableHost = childP.getAttribute('contenteditable') === 'true'
+            ? childP
+            : childP.closest<HTMLElement>('[contenteditable="true"]') || childP;
+          this.enterTextEditMode(editableHost, editableHost, {
+            clientX: e.clientX,
+            clientY: e.clientY
+          });
+          return;
+        }
       }
       return;
     }
@@ -3087,7 +3796,25 @@ private zoomLevel: number = 1;
       return;
     }
 
-    // 1. If clicking inside the currently selected container, keep that container selected and focus the clicked item
+    // 1. If a Row is currently selected and the user clicks on one of its columns, select that Column directly with a single click!
+    if (
+      this.activeMoveableUnit &&
+      (this.activeMoveableUnit === chain[0] || classifyUnitRole(this.activeMoveableUnit) === 'row')
+    ) {
+      const colUnit = chain.find((u) => classifyUnitRole(u) === 'column') || findEnclosingColumn(selectable);
+      if (colUnit && colUnit !== this.activeMoveableUnit) {
+        this.exitTextEditMode();
+        this.selectUnit(colUnit, colUnit);
+        if (anchor && anchor.tagName.toLowerCase() === 'a') {
+          this.showLinkPopover(anchor);
+        } else {
+          this.hideLinkPopover();
+        }
+        return;
+      }
+    }
+
+    // 2. If clicking inside the currently selected container, keep that container selected and focus the clicked item
     if (this.activeMoveableUnit && chain.includes(this.activeMoveableUnit)) {
       this.selectUnit(selectable, this.activeMoveableUnit);
       if (anchor && anchor.tagName.toLowerCase() === 'a') {
@@ -3358,14 +4085,14 @@ private zoomLevel: number = 1;
     const ifrDoc = this.iframe.contentDocument;
 
     // 0. Selection overlay also outlines the frame that the text move handle will move.
-    if (!this.selectionOverlay) {
+    if (!this.isPenEditMode && !this.selectionOverlay) {
       const selOverlay = document.createElement('div');
       selOverlay.className = 'arch-selection-overlay';
       this.overlayLayer.prepend(selOverlay);
       this.selectionOverlay = selOverlay;
     }
 
-    if (!this.isEditingText && editableHost && this.selectedElement === editableHost) {
+    if (!this.isEditingText && !this.isPenEditMode && editableHost && this.selectedElement === editableHost) {
       const moveHandle = document.createElement('button');
       moveHandle.type = 'button';
       moveHandle.className = 'arch-canvas-move-handle';
@@ -3389,7 +4116,7 @@ private zoomLevel: number = 1;
     }
 
     // 1. Bottom Action Bar (Component, Delete, Duplicate Attached to Bottom Edge) - hidden during text edit mode
-    if (!this.isEditingText) {
+    if (!this.isEditingText && !this.isPenEditMode) {
       const effectiveActionUnit =
         (this.activeMoveableUnit && this.activeMoveableUnit.classList?.contains('arch-selected-element') ? this.activeMoveableUnit : null) ||
         (unit && unit.classList?.contains('arch-selected-element') ? unit : null) ||
@@ -3430,16 +4157,7 @@ private zoomLevel: number = 1;
     }
 
     // 3. Floating Rich Text Toolbar (ONLY shown when actively in text edit mode)
-    const unitRole = classifyUnitRole(unit);
-    const isContainer =
-      unitRole === 'row' ||
-      unitRole === 'column' ||
-      unitRole === 'body' ||
-      isRowElement(unit) ||
-      isColumnElement(unit) ||
-      isOuterWrapperTable(unit);
-
-    const showTextToolbar = this.isEditingText && !isContainer && Boolean(editableHost) && Boolean(ifrDoc);
+    const showTextToolbar = this.isEditingText && Boolean(editableHost) && Boolean(ifrDoc);
 
     if (showTextToolbar && editableHost && ifrDoc) {
       const textToolbar = document.createElement('div');
@@ -3908,10 +4626,11 @@ private zoomLevel: number = 1;
       this.overlayLayer.appendChild(textToolbar);
       this.textToolbar = textToolbar;
       this.floatingToolbar = textToolbar;
+      this.syncTextToolbarVisibility();
     }
 
     // 4. Element Resize Handles (Corner & Side Handles for Image, Button, Text Element)
-    if (this.activeMoveableUnit === unit && !isRowElement(unit) && !isColumnElement(unit)) {
+    if (!this.isPenEditMode && this.activeMoveableUnit === unit && !isRowElement(unit) && !isColumnElement(unit)) {
       const selectedEl =
         this.iframe.contentDocument?.querySelector<HTMLElement>('.arch-selected-element') ||
         this.selectedElement ||
@@ -4104,7 +4823,7 @@ private zoomLevel: number = 1;
     }
 
     // 5. Column Resize Handles (only when row or column itself is selected)
-    if (this.viewportMode !== 'mobile' && (isRowElement(unit) || isColumnElement(unit))) {
+    if (!this.isPenEditMode && this.viewportMode !== 'mobile' && (isRowElement(unit) || isColumnElement(unit))) {
       const row = isRowElement(unit)
         ? unit
         : (unit.closest('table.row, table.row-content, tr, section') as HTMLElement | null);
@@ -4271,16 +4990,33 @@ private zoomLevel: number = 1;
     //    or bottom-left below the border with the same gap when top space is insufficient.
     const tb = this.textToolbar || toolbar;
     if (tb) {
+      let anchorTop = targetTop;
+      let anchorBottom = targetBottom;
+      let anchorLeft = targetLeft;
+
+      const ifrDoc = this.iframe.contentDocument;
+      const sel = ifrDoc?.getSelection();
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+        try {
+          const range = sel.getRangeAt(0);
+          const rangeRect = range.getBoundingClientRect();
+          if (rangeRect && rangeRect.width > 0 && rangeRect.height > 0) {
+            anchorTop = offsetY + rangeRect.top * zoom;
+            anchorBottom = offsetY + rangeRect.bottom * zoom;
+            anchorLeft = offsetX + rangeRect.left * zoom;
+          }
+        } catch (_) {}
+      }
+
       const toolbarGap = 6;
       const edgePadding = 6;
       const tbWidth = tb.offsetWidth || 340;
       const tbHeight = tb.offsetHeight || 60;
-      const fitsAbove = targetTop - tbHeight - toolbarGap >= edgePadding;
+      const fitsAbove = anchorTop - tbHeight - toolbarGap >= edgePadding;
       const top = fitsAbove
-        ? targetTop - tbHeight - toolbarGap
-        : targetBottom + toolbarGap;
-      const rawLeft = targetLeft;
-
+        ? anchorTop - tbHeight - toolbarGap
+        : anchorBottom + toolbarGap;
+      const rawLeft = anchorLeft;
 
       const maxLeft = Math.max(edgePadding, containerRect.width - tbWidth - edgePadding);
       const left = Math.max(edgePadding, Math.min(rawLeft, maxLeft));
@@ -4435,7 +5171,13 @@ private zoomLevel: number = 1;
    */
   public replaceSelectedElement(expectedElement: HTMLElement, html: string): HTMLElement {
     const ifrDoc = this.iframe.contentDocument;
-    if (!ifrDoc || !ifrDoc.body.contains(expectedElement) || this.selectedElement !== expectedElement) {
+    const isMatchingSelection =
+      this.selectedElement === expectedElement ||
+      this.activeMoveableUnit === expectedElement ||
+      (this.selectedElement && (this.selectedElement.contains(expectedElement) || expectedElement.contains(this.selectedElement))) ||
+      (this.activeMoveableUnit && (this.activeMoveableUnit.contains(expectedElement) || expectedElement.contains(this.activeMoveableUnit)));
+
+    if (!ifrDoc || !ifrDoc.body.contains(expectedElement) || !isMatchingSelection) {
       throw new Error('Cannot replace a stale selected element');
     }
 
@@ -4611,7 +5353,7 @@ private zoomLevel: number = 1;
     doc.addEventListener(
       'dragstart',
       (e: DragEvent) => {
-        if (this.readOnly) {
+        if (this.readOnly || this.isPenEditMode) {
           e.preventDefault();
           return;
         }
@@ -4653,7 +5395,7 @@ private zoomLevel: number = 1;
     doc.addEventListener(
       'dragover',
       (e: DragEvent) => {
-        if (this.readOnly) {
+        if (this.readOnly || this.isPenEditMode) {
           e.preventDefault();
           return;
         }
@@ -5048,6 +5790,18 @@ private zoomLevel: number = 1;
       return '';
     }
     return serializeCleanDocument(ifrDoc, this.frameMeta);
+  }
+
+  /**
+   * Synchronizes the serialized clean HTML from the live iframe DOM
+   * into `this.lastRenderedHtml` and returns it.
+   */
+  public syncCleanHtml(): string {
+    const cleanHtml = this.getCleanHTML();
+    if (cleanHtml) {
+      this.lastRenderedHtml = cleanHtml;
+    }
+    return cleanHtml;
   }
 
   public destroy(): void {

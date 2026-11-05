@@ -44,6 +44,7 @@ export interface InspectorEvents {
   onBrowseMedia?: (callback: (url: string) => void) => void;
   onCropImage?: (element: HTMLElement) => void;
   onRemoveImage?: (element: HTMLElement) => void;
+  getIframe?: () => HTMLIFrameElement | null;
   assets?: (AssetItem | string)[];
 }
 
@@ -78,7 +79,8 @@ export class Inspector {
     });
     this.imageInspector = new ImageInspector(this.element, this.assetsPanel, this.events);
     this.documentInspector = new DocumentInspector(this.element, {
-      onChange: (isDoc) => this.events.onChange(isDoc)
+      onChange: (isDoc) => this.events.onChange(isDoc),
+      getIframe: () => this.events.getIframe?.() || null
     });
     this.componentPanel = new ComponentSidepanel({ container: this.element });
     this.rowInspector = new RowInspector({

@@ -105,6 +105,8 @@ describe('AI assistant chat', () => {
       'get_email_context',
       'replace_selected_element',
       'replace_email_html',
+      'add_section',
+      'insert_section',
     ]);
     expect(text).toContain('Context received');
   });
@@ -125,7 +127,7 @@ describe('AI assistant chat', () => {
 
     expect(editor.getHTML()).toContain('Updated email');
     expect(text).toContain('Email updated');
-    expect(requests[0].tools).toHaveLength(3);
+    expect(requests[0].tools).toHaveLength(5);
     expect(panel.querySelector('.arch-ai-message--status')?.textContent).toMatch(/replace_email_html/i);
   });
 
@@ -263,6 +265,8 @@ describe('AI assistant chat', () => {
       'get_email_context',
       'replace_selected_element',
       'replace_email_html',
+      'add_section',
+      'insert_section',
     ]);
     expect(editor.getHTML()).toBe(originalHtml);
     expect(text).toMatch(/read-only/i);
