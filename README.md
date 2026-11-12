@@ -50,12 +50,14 @@ pnpm add arch-email-editor
 ### Via Direct Script Tag (CDN / Plain HTML)
 
 ```html
-<!-- Stylesheet -->
-<link rel="stylesheet" href="path/to/dist/arch-email-editor.css" />
+<!-- Stylesheet (Pinned version or latest) -->
+<link rel="stylesheet" href="https://mailcraft.io/cdn/editor/v1.0.0/editor.css" />
 
 <!-- UMD Script -->
-<script src="path/to/dist/arch-email-editor.umd.js"></script>
+<script src="https://mailcraft.io/cdn/editor/v1.0.0/editor.umd.js"></script>
 ```
+
+> 📖 **Full CDN & Versioning Guide**: See [CDN Publishing & CI/CD Documentation](docs/CDN_PUBLISHING_AND_CICD.md) for version channels (`/v1.0.0/`, `/v1/`, `/latest/`), automation pipelines, and API manifests.
 
 ---
 

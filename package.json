@@ -29,6 +29,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && tsc --emitDeclarationOnly",
+    "publish:cdn": "node scripts/publish-cdn.js",
+    "build:publish": "npm run build && node scripts/publish-cdn.js",
     "test": "vitest run"
   },
   "keywords": [
