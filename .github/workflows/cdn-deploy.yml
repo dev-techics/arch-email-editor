@@ -48,33 +48,3 @@ jobs:
           VERSION=${GITHUB_REF#refs/tags/}
           zip -r arch-email-editor-${VERSION}.zip dist/ packages/ -x "*.map" "node_modules/*"
           gh release create "$VERSION" "arch-email-editor-${VERSION}.zip" --title "$VERSION" --generate-notes
-
-      - name: Deploy CDN Assets to Server via Rsync / SSH
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
-          HOST: ${{ secrets.SERVER_HOST }}
-          USER: ${{ secrets.SERVER_USER }}
-          PORT: ${{ secrets.SERVER_PORT || '22' }}
-        run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/id_rsa
-          chmod 600 ~/.ssh/id_rsa
-          ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts
-
-          echo "🚀 Creating remote directories..."
-          ssh -p "$PORT" "${USER}@${HOST}" "mkdir -p /home/ubuntu/archunity/public/cdn/editor /home/ubuntu/archunity/public/assets/common/vendor/editor /home/ubuntu/archunity/public/sdk"
-
-          echo "📦 Syncing CDN versioned assets..."
-          rsync -avz -e "ssh -p $PORT" cdn-dist/cdn/ "${USER}@${HOST}:/home/ubuntu/archunity/public/cdn/"
-
-          echo "📦 Syncing vendor editor assets..."
-          rsync -avz -e "ssh -p $PORT" cdn-dist/assets/common/vendor/editor/ "${USER}@${HOST}:/home/ubuntu/archunity/public/assets/common/vendor/editor/"
-
-          echo "📦 Syncing SDK backward-compatibility assets..."
-          rsync -avz -e "ssh -p $PORT" cdn-dist/sdk/ "${USER}@${HOST}:/home/ubuntu/archunity/public/sdk/"
-
-          echo "🔒 Updating permissions..."
-          ssh -p "$PORT" "${USER}@${HOST}" "sudo chown -R ${USER}:www-data /home/ubuntu/archunity/public/cdn /home/ubuntu/archunity/public/sdk 2>/dev/null || true; sudo chmod -R 775 /home/ubuntu/archunity/public/cdn /home/ubuntu/archunity/public/sdk 2>/dev/null || true"
-
-          echo "🎉 Successfully deployed CDN assets directly to $HOST!"
