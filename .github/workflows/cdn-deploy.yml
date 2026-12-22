@@ -40,7 +40,17 @@ jobs:
           VERSION: ${{ github.event.inputs.version }}
         run: node scripts/publish-cdn.js
 
+      - name: Create GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/}
+          zip -r arch-email-editor-${VERSION}.zip dist/ packages/ -x "*.map" "node_modules/*"
+          gh release create "$VERSION" "arch-email-editor-${VERSION}.zip" --title "$VERSION" --generate-notes
+
       - name: Deploy CDN Assets to Server via Rsync / SSH
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
           HOST: ${{ secrets.SERVER_HOST }}
