@@ -1,19 +1,13 @@
-name: Build & Deploy CDN to Server
+name: Build & Release
 
 on:
   push:
     branches: [ "main" ]
     tags: [ "v*" ]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version tag to publish (leave blank to read from package.json or tag)'
-        required: false
-        default: ''
 
 jobs:
-  deploy:
-    name: Test, Build & Deploy CDN
+  build:
+    name: Build & Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -34,14 +28,28 @@ jobs:
       - name: Run Vitest Suite
         run: npm test
 
-      - name: Generate Versioned CDN Assets
-        env:
-          OUTPUT_DIR: cdn-dist
-          VERSION: ${{ github.event.inputs.version }}
-        run: node scripts/publish-cdn.js
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Create GitHub Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Bundles
+        run: npm run build
+
+      - name: Create Release with Zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
