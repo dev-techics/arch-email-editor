@@ -5470,7 +5470,7 @@ private zoomLevel: number = 1;
     }
 
     let ifrDoc = this.iframe.contentDocument;
-    if (!ifrDoc || !ifrDoc.body || !ifrDoc.body.innerHTML.trim() || !ifrDoc.querySelector('table')) {
+    if (!ifrDoc || !ifrDoc.body || !ifrDoc.body.innerHTML.trim()) {
       const baseEnvelope = compileToEmailHtml({
         version: '1.0',
         settings: {
@@ -5725,6 +5725,35 @@ private zoomLevel: number = 1;
       insertedRow = position === 'before'
         ? (effectiveRow.previousElementSibling as HTMLElement)
         : (effectiveRow.nextElementSibling as HTMLElement);
+    } else if (
+      refUnit &&
+      refUnit !== ifrDoc.body &&
+      refUnit.parentElement &&
+      ifrDoc.body.contains(refUnit) &&
+      !refUnit.closest('table')
+    ) {
+      // Imported div-based HTML has no table rows to anchor on: insert next to the target itself.
+      // Climb out of side-by-side layouts so the section lands above or below the whole block.
+      const view = ifrDoc.defaultView!;
+      let anchor: HTMLElement = refUnit;
+      while (anchor.parentElement && anchor.parentElement !== ifrDoc.body) {
+        const own = view.getComputedStyle(anchor);
+        const parent = view.getComputedStyle(anchor.parentElement);
+        const sideBySide =
+          /^(inline|table-)/.test(own.display) ||
+          (own.cssFloat || 'none') !== 'none' ||
+          /table|grid|inline/.test(parent.display) ||
+          (/flex/.test(parent.display) && !/column/.test(parent.flexDirection));
+        if (!sideBySide) break;
+        anchor = anchor.parentElement;
+      }
+      const html = layout.trim().startsWith('<')
+        ? wrapContextAwareHtmlSnippet(layout, anchor.parentElement!.tagName.toLowerCase())
+        : buildRowLayoutHtml(layout as RowLayoutType, false, contentWidth, contentAlign);
+      anchor.insertAdjacentHTML(position === 'before' ? 'beforebegin' : 'afterend', html);
+      insertedRow = position === 'before'
+        ? (anchor.previousElementSibling as HTMLElement)
+        : (anchor.nextElementSibling as HTMLElement);
     } else {
       const existingRows = ifrDoc.body.querySelectorAll<HTMLElement>('table.row, section');
       if (existingRows.length > 0) {

@@ -1,6 +1,6 @@
 {
   "name": "arch-email-editor",
-  "version": "1.0.0",
+  "version": "1.0.4",
   "description": "Framework-agnostic, embeddable drag-and-drop email editor",
   "type": "module",
   "main": "./dist/arch-email-editor.umd.js",
